@@ -1,35 +1,38 @@
 import json
-import sqlite3
 import time
-from pathlib import Path
 
+from . import sqlpg
 from .telemetry import UsageLedger
 
 
 class Store:
-    def __init__(self, path: Path, usage_hourly_days=14, usage_retention_days=730):
-        self.db = sqlite3.connect(path)
-        self.db.row_factory = sqlite3.Row
+    """State in Postgres (DATABASE_URL; moved from state.sqlite3 on 2026-11-18): one connection with
+    sqlite3's transaction behaviour (sqlpg.SharedConnection)."""
+
+    def __init__(self, url: str, usage_hourly_days=14, usage_retention_days=730):
+        self.db = sqlpg.SharedConnection(url)
         self.db.executescript("""
-            PRAGMA journal_mode=WAL;
+            BEGIN;
+            SELECT pg_advisory_xact_lock(8787001);
             CREATE TABLE IF NOT EXISTS conversations (
                 id TEXT PRIMARY KEY, model TEXT NOT NULL, account TEXT NOT NULL,
-                session TEXT, history TEXT NOT NULL, dirty INTEGER NOT NULL DEFAULT 0,
-                updated REAL NOT NULL
+                session TEXT, history TEXT NOT NULL, dirty BIGINT NOT NULL DEFAULT 0,
+                updated DOUBLE PRECISION NOT NULL
             );
             CREATE TABLE IF NOT EXISTS requests (
                 id TEXT PRIMARY KEY, conversation TEXT NOT NULL, fingerprint TEXT NOT NULL,
-                state TEXT NOT NULL, response TEXT, created REAL NOT NULL
+                state TEXT NOT NULL, response TEXT, created DOUBLE PRECISION NOT NULL
             );
             CREATE TABLE IF NOT EXISTS quota (
-                account TEXT NOT NULL, window TEXT NOT NULL, used REAL NOT NULL,
-                resets REAL NOT NULL, observed REAL NOT NULL, source TEXT NOT NULL,
-                PRIMARY KEY (account, window)
+                account TEXT NOT NULL, "window" TEXT NOT NULL, used DOUBLE PRECISION NOT NULL,
+                resets DOUBLE PRECISION NOT NULL, observed DOUBLE PRECISION NOT NULL, source TEXT NOT NULL,
+                PRIMARY KEY (account, "window")
             );
             CREATE TABLE IF NOT EXISTS account_state (
-                account TEXT PRIMARY KEY, last_used REAL NOT NULL DEFAULT 0,
-                cooldown REAL NOT NULL DEFAULT 0
+                account TEXT PRIMARY KEY, last_used DOUBLE PRECISION NOT NULL DEFAULT 0,
+                cooldown DOUBLE PRECISION NOT NULL DEFAULT 0
             );
+            COMMIT;
         """)
         # A killed worker cannot promise the upstream turn never happened.
         self.db.execute("UPDATE requests SET state='interrupted' WHERE state='running'")

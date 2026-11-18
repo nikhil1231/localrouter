@@ -1,4 +1,6 @@
-import sqlite3
+import os
+
+from localrouter import sqlpg
 
 from localrouter.telemetry import DAY, HOUR, ProjectResolver, UsageLedger, clean_label
 
@@ -6,8 +8,7 @@ USAGE = {"input_tokens": 5, "cache_read_input_tokens": 50, "output_tokens": 3}
 
 
 def ledger(**kwargs):
-    db = sqlite3.connect(":memory:")
-    db.row_factory = sqlite3.Row
+    db = sqlpg.SharedConnection(os.environ["DATABASE_URL"])   # a new database per test (conftest)
     return db, UsageLedger(db, **kwargs)
 
 

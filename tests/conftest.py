@@ -1,9 +1,11 @@
 import asyncio
+import os
 
 import pytest
 from fastapi.testclient import TestClient
 
 from localrouter.app import create_app
+from localrouter import sqlpg
 from localrouter.config import Account, Model, Settings
 
 TOKEN = "test-token-that-is-at-least-24-characters"
@@ -64,3 +66,16 @@ def client(settings, adapter):
 
 def payload(**kwargs):
     return {"model": "claude/test", "messages": [{"role": "user", "content": "Hi"}], **kwargs}
+
+
+@pytest.fixture(autouse=True)
+def database(monkeypatch):
+    """A new Postgres database per test as DATABASE_URL (TEST_DATABASE_URL: a role that may create
+    databases, the shared server's `tester`); dropped afterwards."""
+    base = os.environ.get("TEST_DATABASE_URL")
+    if not base:
+        pytest.skip("TEST_DATABASE_URL is not set")
+    url = sqlpg.create_test_database(base, "test_localrouter")
+    monkeypatch.setenv("DATABASE_URL", url)
+    yield url
+    sqlpg.drop_test_database(base, url)

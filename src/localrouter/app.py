@@ -126,7 +126,7 @@ def create_app(settings, token=None, adapter=None):
             lock.close()
             raise RuntimeError("Another LocalRouter server is using this state directory") from None
         store = Store(
-            settings.state_dir / "state.sqlite3",
+            os.environ["DATABASE_URL"],
             settings.usage_hourly_days,
             settings.usage_retention_days,
         )

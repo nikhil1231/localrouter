@@ -3,7 +3,7 @@ name = "localrouter"
 version = "0.1.0"
 description = "Local subscription-backed chat gateway"
 requires-python = ">=3.12"
-dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1", "psycopg[binary]==3.3.9", "psycopg-pool==3.3.3"]
 
 [project.scripts]
 localrouter = "localrouter.cli:main"

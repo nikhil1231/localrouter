@@ -84,12 +84,12 @@ def usage_row(raw):
 
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS usage (
-        bucket INTEGER NOT NULL, span INTEGER NOT NULL,
+        bucket BIGINT NOT NULL, span BIGINT NOT NULL,
         project TEXT NOT NULL, model TEXT NOT NULL, account TEXT NOT NULL,
-        requests INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0,
-        input INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
-        cache_write INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
-        duration_ms INTEGER NOT NULL DEFAULT 0,
+        requests BIGINT NOT NULL DEFAULT 0, errors BIGINT NOT NULL DEFAULT 0,
+        input BIGINT NOT NULL DEFAULT 0, cache_read BIGINT NOT NULL DEFAULT 0,
+        cache_write BIGINT NOT NULL DEFAULT 0, output BIGINT NOT NULL DEFAULT 0,
+        duration_ms BIGINT NOT NULL DEFAULT 0,
         PRIMARY KEY (bucket, span, project, model, account)
     );
 """
@@ -119,8 +119,8 @@ class UsageLedger:
             self.db.execute(
                 f"""INSERT INTO usage (bucket, span, project, model, account, {", ".join(COUNTERS)})
                 VALUES (?,?,?,?,?,{",".join("?" * len(COUNTERS))})
-                ON CONFLICT DO UPDATE SET
-                {", ".join(f"{c}={c}+excluded.{c}" for c in COUNTERS)}""",
+                ON CONFLICT (bucket, span, project, model, account) DO UPDATE SET
+                {", ".join(f"{c}=usage.{c}+excluded.{c}" for c in COUNTERS)}""",
                 (
                     int(now // HOUR * HOUR),
                     HOUR,
@@ -144,8 +144,8 @@ class UsageLedger:
                 SELECT bucket / {DAY} * {DAY}, {DAY}, project, model, account, {sums}
                 FROM usage WHERE span = {HOUR} AND bucket < ?
                 GROUP BY 1, 3, 4, 5
-                ON CONFLICT DO UPDATE SET
-                {", ".join(f"{c}={c}+excluded.{c}" for c in COUNTERS)}""",
+                ON CONFLICT (bucket, span, project, model, account) DO UPDATE SET
+                {", ".join(f"{c}=usage.{c}+excluded.{c}" for c in COUNTERS)}""",
                 (cutoff,),
             )
             self.db.execute("DELETE FROM usage WHERE span = ? AND bucket < ?", (HOUR, cutoff))
@@ -170,7 +170,8 @@ class UsageLedger:
             f"""SELECT {", ".join(select + [f"SUM({c}) AS {c}" for c in COUNTERS])}
             FROM usage WHERE {" AND ".join(where)} {group}
             ORDER BY {"1, " if granularity in ("hour", "day") else ""}
-            SUM(input) + SUM(cache_read) + SUM(cache_write) + SUM(output) DESC""",
+            SUM(input) + SUM(cache_read) + SUM(cache_write) + SUM(output) DESC
+            {"".join(f", {i + 1}" for i in range(len(select)))}""",
             params,
         ).fetchall()
         result = []

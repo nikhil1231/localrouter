@@ -19,7 +19,7 @@ from localrouter.store import Store
 
 def make_service(settings, adapter):
     settings.state_dir.mkdir()
-    store = Store(settings.state_dir / "test.sqlite3")
+    store = Store(os.environ["DATABASE_URL"])
     return Service(settings, store, adapter)
 
 
@@ -140,7 +140,7 @@ async def test_subprocess_timeout_and_malformed_output(tmp_path):
 
 def test_stale_exhaustion_stays_blocked(settings):
     settings.state_dir.mkdir()
-    store = Store(settings.state_dir / "test.sqlite3")
+    store = Store(os.environ["DATABASE_URL"])
     store.observe("a", "five_hour", 100, time.time() + 100, "manual")
     store.db.execute("UPDATE quota SET observed=0")
     store.db.commit()
