@@ -1,0 +1,376 @@
+import asyncio
+import hashlib
+import json
+import logging
+import math
+import time
+import uuid
+from contextlib import aclosing
+from dataclasses import dataclass, field
+
+from .agy import AgyAdapter
+from .claude import ClaudeAdapter
+from .codex import CodexAdapter
+from .errors import GatewayError
+from .routing import Router
+
+logger = logging.getLogger(__name__)
+
+
+def usage_for_api(raw):
+    # Claude separates ordinary input, cache reads, and cache creation.
+    cached = raw.get("cache_read_input_tokens", 0)
+    prompt = raw.get("input_tokens", 0) + cached + raw.get("cache_creation_input_tokens", 0)
+    output = raw.get("output_tokens", 0)
+    return {
+        "prompt_tokens": prompt,
+        "completion_tokens": output,
+        "total_tokens": prompt + output,
+        "prompt_tokens_details": {"cached_tokens": cached},
+    }
+
+
+PROVIDER_LABELS = {"claude": "Anthropic", "codex": "OpenAI", "agy": "Antigravity"}
+
+
+@dataclass
+class Job:
+    id: str
+    conversation: str
+    model: str
+    provider: str = "Anthropic"
+    created: int = field(default_factory=lambda: int(time.time()))
+    queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=32))
+    task: asyncio.Task | None = None
+    account: str | None = None
+    reason: str | None = None
+    project: str = "unknown"
+    recorded: bool = False
+
+    async def next(self):
+        item = await self.queue.get()
+        if isinstance(item, GatewayError):
+            raise item
+        return item
+
+    async def close(self):
+        if self.task:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+
+
+class Service:
+    def __init__(self, settings, store, adapter=None):
+        self.settings = settings
+        self.store = store
+        self.router = Router(settings, store)
+        # An injected adapter (tests) serves every provider.
+        self.adapters = (
+            dict.fromkeys(PROVIDER_LABELS, adapter)
+            if adapter
+            else {
+                "claude": ClaudeAdapter(settings),
+                "codex": CodexAdapter(settings),
+                "agy": AgyAdapter(settings),
+            }
+        )
+        self.semaphore = asyncio.Semaphore(settings.concurrency)
+        self.pending = 0
+        self.busy = set()
+        self.tasks = set()
+
+    async def start(self, request, cid=None, key=None, project=None):
+        selected = (
+            request.model
+            or self.settings.default_model
+            or next((m.id for m in self.settings.models if m.provider == "claude"), None)
+        )
+        model = next((m for m in self.settings.models if m.id == selected), None)
+        if not model:
+            raise GatewayError("unknown_model", "Unknown model alias", 400)
+        if not any(a.enabled and a.provider == model.provider for a in self.settings.accounts):
+            raise GatewayError(
+                "provider_unavailable", f"No enabled account for provider {model.provider}", 503
+            )
+        if self.pending >= self.settings.concurrency + self.settings.max_queue:
+            raise GatewayError("queue_full", "Request queue is full", 503)
+        if request.session_id and not cid:
+            cid = "session-" + hashlib.sha256(request.session_id.encode()).hexdigest()
+        if cid and not request.session_id and not self.store.conversation(cid):
+            raise GatewayError("unknown_conversation", "Unknown conversation ID", 404)
+        messages = [m.normalized() for m in request.messages]
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                {
+                    "model": model.id,
+                    "messages": messages,
+                    "conversation": cid,
+                    "parameters": request.model_dump(
+                        exclude={"messages", "stream", "stream_options"}
+                    ),
+                },
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
+        rid = (
+            ("req-" + hashlib.sha256(key.encode()).hexdigest())
+            if key
+            else "req-" + uuid.uuid4().hex
+        )
+        existing = self.store.request(rid)
+        if existing:
+            if existing["fingerprint"] != fingerprint:
+                raise GatewayError(
+                    "idempotency_conflict", "Idempotency key belongs to a different request", 409
+                )
+            if existing["state"] != "complete":
+                raise GatewayError(
+                    "request_interrupted",
+                    "Prior request is running or interrupted; inspect history before retrying with a new key",
+                    409,
+                )
+            result = json.loads(existing["response"])
+            job = Job(rid, existing["conversation"], model.id, PROVIDER_LABELS[model.provider])
+            job.created = result["created"]
+            job.account = result["localrouter"]["account"]
+            job.reason = "idempotent_replay"
+            job.queue.put_nowait(
+                {"type": "text", "text": result["choices"][0]["message"]["content"]}
+            )
+            job.queue.put_nowait({"type": "done", "response": result})
+            return job
+        cid = cid or "chat-" + uuid.uuid4().hex
+        if cid in self.busy or rid in self.busy:
+            raise GatewayError(
+                "conversation_busy", "Conversation or request already has an active turn", 409
+            )
+        previous = self.store.conversation(cid)
+        if previous and previous["history"] != messages[:-1]:
+            raise GatewayError(
+                "history_conflict",
+                "Supply the exact stored history followed by one new user turn; omit conversation ID to branch",
+                409,
+            )
+        self.busy.update((cid, rid))
+        self.pending += 1
+        try:
+            await asyncio.wait_for(self.semaphore.acquire(), self.settings.queue_timeout)
+        except BaseException as exc:
+            self.busy.difference_update((cid, rid))
+            self.pending -= 1
+            if isinstance(exc, TimeoutError):
+                raise GatewayError(
+                    "queue_timeout", "Timed out waiting for an execution slot", 503
+                ) from exc
+            raise
+        job = Job(rid, cid, model.id, PROVIDER_LABELS[model.provider])
+        job.project = project or "unknown"
+        allow_fallbacks = request.provider is None or request.provider.allow_fallbacks
+        task = asyncio.create_task(
+            self._work(job, model, messages, previous, fingerprint, allow_fallbacks)
+        )
+        job.task = task
+        self.tasks.add(task)
+
+        task.add_done_callback(lambda completed: self._release(job, completed))
+        return job
+
+    def _release(self, job, completed):
+        if completed not in self.tasks:
+            return
+        self.tasks.discard(completed)
+        self.busy.difference_update((job.conversation, job.id))
+        self.pending -= 1
+        self.semaphore.release()
+
+    async def _work(self, job, model, messages, previous, fingerprint, allow_fallbacks=True):
+        begun = False
+        started = time.monotonic()
+        try:
+            # Includes queue backpressure from a slow client, so a disconnected or
+            # stalled stream cannot retain a process and slot indefinitely.
+            async with asyncio.timeout(self.settings.request_timeout):
+                excluded = set()
+                pinned = previous["account"] if previous and previous["model"] == model.id else None
+                for _ in self.settings.accounts:
+                    account, reason = self.router.select(model, pinned, excluded)
+                    job.account, job.reason = account.id, reason
+                    session = (
+                        previous["session"]
+                        if (
+                            previous
+                            and not previous["dirty"]
+                            and previous["account"] == account.id
+                            and previous["model"] == model.id
+                        )
+                        else None
+                    )
+                    if not begun:
+                        self.store.begin(
+                            job.id,
+                            job.conversation,
+                            fingerprint,
+                            model.id,
+                            account.id,
+                            messages[:-1],
+                        )
+                        begun = True
+                    self.store.touch(account.id)
+                    text = ""
+                    result = None
+                    try:
+                        async with aclosing(
+                            self.adapters[model.provider].run(account, model, messages, session)
+                        ) as events:
+                            async for event in events:
+                                if event["type"] == "text":
+                                    text += event["text"]
+                                    if len(text) > self.settings.max_output_chars:
+                                        raise GatewayError(
+                                            "output_too_large", "Response exceeded the output limit"
+                                        )
+                                    if event["text"]:
+                                        await job.queue.put(event)
+                                elif event["type"] == "result":
+                                    result = event
+                                elif event["type"] == "rate_limit":
+                                    self.observe_event(account.id, event["data"])
+                        if not result:
+                            raise GatewayError(
+                                "missing_result", "Provider did not complete the turn"
+                            )
+                    except GatewayError as exc:
+                        retryable = exc.code in (
+                            "rate_limit",
+                            "authentication_failed",
+                            "cli_unavailable",
+                        )
+                        if retryable:
+                            self.store.touch(account.id, time.time() + 60)
+                        if retryable and not text and allow_fallbacks:
+                            excluded.add(account.id)
+                            pinned = None
+                            continue
+                        raise
+                    native_finish = result.get("native_finish_reason", "end_turn")
+                    finish = {"max_tokens": "length", "refusal": "content_filter"}.get(
+                        native_finish, "stop"
+                    )
+                    response = {
+                        "id": job.id,
+                        "object": "chat.completion",
+                        "created": job.created,
+                        "model": model.id,
+                        "provider": job.provider,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {
+                                    "role": "assistant",
+                                    "content": text,
+                                    "refusal": None,
+                                    "reasoning": None,
+                                },
+                                "finish_reason": finish,
+                                "native_finish_reason": native_finish,
+                                "logprobs": None,
+                            }
+                        ],
+                        "usage": usage_for_api(result.get("usage", {})),
+                        "localrouter": {
+                            "conversation_id": job.conversation,
+                            "account": account.id,
+                            "routing_reason": reason,
+                            "cache_creation_input_tokens": result.get("usage", {}).get(
+                                "cache_creation_input_tokens", 0
+                            ),
+                        },
+                    }
+                    history = messages + [{"role": "assistant", "content": text}]
+                    self.store.complete(
+                        job.id,
+                        job.conversation,
+                        model.id,
+                        account.id,
+                        result["session"],
+                        history,
+                        response,
+                    )
+                    self.record(job, result.get("usage"), False, started)
+                    await job.queue.put({"type": "done", "response": response})
+                    return
+                raise GatewayError(
+                    "accounts_unavailable",
+                    "All eligible accounts failed before producing a response",
+                    503,
+                )
+        except asyncio.CancelledError:
+            if begun:
+                self.store.fail(job.id)
+                self.record(job, None, True, started)
+            raise
+        except Exception as exc:
+            if begun:
+                self.store.fail(job.id)
+            self.record(job, None, True, started)
+            if isinstance(exc, TimeoutError):
+                exc = GatewayError(
+                    "request_timeout", "Request exceeded its execution deadline", 504
+                )
+            elif not isinstance(exc, GatewayError):
+                exc = GatewayError("internal_error", "Request failed internally", 500)
+            # Never block cleanup behind a full output queue.
+            while job.queue.full():
+                job.queue.get_nowait()
+            job.queue.put_nowait(exc)
+        finally:
+            self._release(job, asyncio.current_task())
+
+    def record(self, job, usage, error, started):
+        # Once per job, and telemetry must never fail a request.
+        if job.recorded:
+            return
+        job.recorded = True
+        try:
+            self.store.usage.record(
+                job.project, job.model, job.account, usage, error, time.monotonic() - started
+            )
+        except Exception:
+            logger.exception("Failed to record usage")
+
+    def observe_event(self, account, data):
+        # Verified against Claude Code 2.1.318: unifiedWindows supplies both
+        # windows, including utilization above 1.0 when a limit is exceeded.
+        windows = data.get("unifiedWindows", {})
+        if not isinstance(windows, dict):
+            return
+        if not windows and data.get("rateLimitType"):
+            windows = {data["rateLimitType"]: data}
+        for window, observation in windows.items():
+            if window not in ("five_hour", "seven_day") or not isinstance(observation, dict):
+                continue
+            resets = observation.get("resetsAt")
+            if (
+                not isinstance(resets, (int, float))
+                or not math.isfinite(resets)
+                or resets <= time.time()
+            ):
+                continue
+            utilization = observation.get("utilization")
+            if (
+                isinstance(utilization, (int, float))
+                and math.isfinite(utilization)
+                and utilization >= 0
+            ):
+                used = min(100, utilization * 100)
+            elif observation.get("status") == "rejected":
+                used = 100
+            else:
+                continue
+            self.store.observe(account, window, used, resets, "claude_rate_limit_event")
+
+    async def close(self):
+        tasks = list(self.tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

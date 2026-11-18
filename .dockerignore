@@ -1,0 +1,9 @@
+.git
+.venv
+.localrouter
+.pytest_cache
+.ruff_cache
+**/__pycache__
+tests
+*.md
+localrouter.toml

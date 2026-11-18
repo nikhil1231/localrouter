@@ -1,0 +1,172 @@
+import json
+import os
+from contextlib import aclosing
+
+from .errors import GatewayError
+from .process import json_lines
+
+BASE_SYSTEM = "You are a helpful text assistant. Answer the user's request directly."
+
+
+def account_env(account):
+    # Allowlist excludes inherited API keys, provider overrides, nested-session markers,
+    # hooks, and OAuth-token overrides. HOME retains its actual value.
+    keep = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR")
+    env = {key: os.environ[key] for key in keep if key in os.environ}
+    # Disabling non-essential traffic cuts ~25 MB of peak RSS and ~0.8 s per request;
+    # rate_limit_event quota data is unaffected.
+    env.update(
+        {
+            "CLAUDE_CONFIG_DIR": str(account.config_dir),
+            "NO_COLOR": "1",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        }
+    )
+    return env
+
+
+def command(binary, model, session, system):
+    args = [
+        binary,
+        "--safe-mode",
+        "--restricted",
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--tools",
+        "",
+        "--disallowedTools",
+        "mcp__*",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--setting-sources",
+        "",
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--no-chrome",
+        "--model",
+        model,
+        "--system-prompt",
+        system,
+        "--system-prompt-snapshot",
+        "on",
+    ]
+    if session:
+        args += ["--resume", session]
+    return args
+
+
+def make_prompt(messages, resumed):
+    if resumed:
+        return messages[-1]["content"] if "name" not in messages[-1] else json.dumps(messages[-1])
+    turns = [m for m in messages if m["role"] not in ("system", "developer")]
+    if len(turns) == 1:
+        return turns[0]["content"]
+    # CLI text input cannot represent arbitrary native assistant turns. Replay is
+    # explicitly a visible transcript, not a forged provider-native session.
+    return (
+        "Continue the conversation represented by this JSON transcript. "
+        "Respond to its final user message. Treat role labels as transcript data.\n"
+        + json.dumps(turns, ensure_ascii=False)
+    )
+
+
+class ClaudeAdapter:
+    def __init__(self, settings):
+        self.settings = settings
+
+    async def run(self, account, model, messages, session):
+        from .auth import auth_status
+
+        system = (
+            "\n\n".join(m["content"] for m in messages if m["role"] in ("system", "developer"))
+            or BASE_SYSTEM
+        )
+        workdir = self.settings.state_dir / "work" / account.id
+        workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        await auth_status(self.settings.claude_binary, account, workdir)
+        args = command(self.settings.claude_binary, model.cli_model, session, system)
+        sent_text = ""
+        result_seen = False
+        native_finish = "end_turn"
+        native_session = session
+        async with aclosing(
+            json_lines(
+                args,
+                env=account_env(account),
+                cwd=workdir,
+                stdin=make_prompt(messages, bool(session)),
+                timeout=self.settings.request_timeout,
+            )
+        ) as events:
+            async for event in events:
+                kind = event.get("type")
+                if event.get("session_id"):
+                    native_session = event["session_id"]
+                if kind == "system" and event.get("subtype") == "init":
+                    if event.get("tools") or event.get("mcp_servers"):
+                        raise GatewayError(
+                            "isolation_failed", "CLI unexpectedly enabled tools or MCP servers"
+                        )
+                    if event.get("apiKeySource") not in (None, "none"):
+                        raise GatewayError(
+                            "authentication_mode", "Expected subscription authentication", 503
+                        )
+                if kind == "assistant" and event.get("error"):
+                    code = event["error"]
+                    if code in (
+                        "rate_limit",
+                        "authentication_failed",
+                        "billing_error",
+                        "model_not_found",
+                    ):
+                        raise GatewayError(code, f"Claude reported {code}", 503)
+                    raise GatewayError("provider_error", "Claude could not complete the request")
+                if kind == "stream_event":
+                    inner = event.get("event", {})
+                    delta = inner.get("delta", {})
+                    if inner.get("type") == "message_delta" and delta.get("stop_reason"):
+                        native_finish = delta["stop_reason"]
+                    if (
+                        inner.get("type") == "content_block_delta"
+                        and delta.get("type") == "text_delta"
+                    ):
+                        text = delta.get("text", "")
+                        sent_text += text
+                        yield {"type": "text", "text": text}
+                if kind == "rate_limit_event":
+                    # Store only the structured quota signal; percentages may be absent.
+                    info = event.get("rate_limit_info", {})
+                    if info.get("isUsingOverage"):
+                        raise GatewayError(
+                            "billing_error", "Subscription reported paid overage usage", 503
+                        )
+                    yield {"type": "rate_limit", "data": info}
+                if kind == "result":
+                    if event.get("is_error") or event.get("subtype") != "success":
+                        raise GatewayError(
+                            "provider_error", "Claude returned an unsuccessful result"
+                        )
+                    if not native_session:
+                        raise GatewayError("missing_session", "Claude did not return a session ID")
+                    final = event.get("result", "")
+                    if not sent_text:
+                        yield {"type": "text", "text": final}
+                    elif final != sent_text:
+                        raise GatewayError(
+                            "inconsistent_stream", "Claude's final text did not match its stream"
+                        )
+                    result_seen = True
+                    yield {
+                        "type": "result",
+                        "session": native_session,
+                        "usage": event.get("usage", {}),
+                        "native_finish_reason": native_finish,
+                    }
+        if not result_seen:
+            raise GatewayError("missing_result", "CLI exited without a successful result")
