@@ -1,4 +1,13 @@
-import { totals, filterRows, groupRows, timeline, csv } from "./data.mjs";
+import {
+  totals,
+  filterRows,
+  groupRows,
+  timeline,
+  csv,
+  ledgerDimensions,
+  ledgerColumns,
+  ledgerRows,
+} from "./data.mjs";
 
 const $ = (id) => document.getElementById(id);
 const full = (value) => new Intl.NumberFormat("en-GB").format(value);
@@ -51,6 +60,8 @@ const niceAccount = (id) =>
       : id === "agy"
         ? "Antigravity"
         : id || "Unspecified";
+const niceProvider = (id) =>
+  ({ claude: "Claude", codex: "Codex", agy: "Antigravity" })[id] || "Unspecified";
 const palette = ["#e99880", "#76b2a5", "#b6c7ec", "#b9a3d6"];
 const tokenTypes = [
   ["input", "Uncached input"],
@@ -64,6 +75,9 @@ const state = {
     ? params.get("days")
     : "7",
   group: "project",
+  by: params.has("by")
+    ? params.get("by").split(",").filter((dim) => ledgerDimensions.includes(dim))
+    : ["project", "model", "account"],
   project: params.get("project") || "",
   model: params.get("model") || "",
   account: params.get("account") || "",
@@ -165,6 +179,7 @@ function writeURL() {
   const query = new URLSearchParams({ days: state.days });
   for (const key of ["project", "model", "account"])
     if (state[key]) query.set(key, state[key]);
+  if (state.by.join() !== "project,model,account") query.set("by", state.by.join());
   history.replaceState(
     null,
     "",
@@ -472,21 +487,35 @@ function renderAccounts() {
     })
     .join("");
 }
+function ledgerGrouping() {
+  const { columns, providerImplied } = ledgerColumns(state.by);
+  const shown = columns.length ? columns : ["all"];
+  for (const heading of document.querySelectorAll("th[data-dim]"))
+    heading.hidden = !shown.includes(heading.dataset.dim);
+  for (const button of document.querySelectorAll(".ledger-grouping [data-dim]")) {
+    const dim = button.dataset.dim;
+    const implied = dim === "provider" && providerImplied;
+    button.setAttribute("aria-pressed", implied || state.by.includes(dim));
+    button.disabled = implied;
+    button.title = implied
+      ? "Included: every model and subscription belongs to one provider"
+      : "";
+  }
+  $("ledger-group-note").textContent = columns.length
+    ? ""
+    : "Everything merged into one row";
+  if (!shown.includes(state.sort) && ledgerDimensions.includes(state.sort)) {
+    state.sort = "total_tokens";
+    state.direction = -1;
+  }
+  return shown;
+}
 function renderLedger(rows, sum) {
-  const grouped = groupRows(rows, ["project", "model", "account"]);
-  const keyValue = (row) =>
-    state.sort === "duration_ms"
-      ? row.requests
-        ? row.duration_ms / row.requests
-        : 0
-      : row[state.sort];
-  grouped.sort(
-    (a, b) =>
-      state.direction *
-      (typeof keyValue(a) === "string"
-        ? keyValue(a).localeCompare(keyValue(b))
-        : keyValue(a) - keyValue(b)),
+  const shown = ledgerGrouping();
+  const byAccount = new Map(
+    (state.snapshot?.accounts || []).map((a) => [a.id, a.provider]),
   );
+  const grouped = ledgerRows(rows, state.by, byAccount);
   $("ledger-count").textContent = full(grouped.length);
   for (const button of document.querySelectorAll("[data-sort]")) {
     const heading = button.closest("th");
@@ -499,16 +528,24 @@ function renderLedger(rows, sum) {
   }
   const numbers = (row) =>
     `<td class="numeric">${full(row.requests)}</td><td class="numeric" title="${full(row.prompt_tokens)}">${short(row.prompt_tokens)}</td><td class="numeric" title="${full(row.input)}">${short(row.input)}</td><td class="numeric" title="${full(row.cache_read)}">${short(row.cache_read)}</td><td class="numeric" title="${full(row.cache_write)}">${short(row.cache_write)}</td><td class="numeric" title="${full(row.output)}">${short(row.output)}</td><td class="numeric table-total" title="${full(row.total_tokens)}">${short(row.total_tokens)}</td><td class="numeric">${row.requests ? duration(row.duration_ms / row.requests) : "—"}</td><td class="numeric ${row.errors ? "has-errors" : ""}">${full(row.errors)}</td>`;
+  const cell = (dim, row) =>
+    ({
+      project: `<td title="${escape(row.project)}"><button class="table-project" data-project="${escape(row.project)}" title="Filter by ${escape(row.project)}">${escape(row.project)}</button></td>`,
+      provider: `<td>${escape(niceProvider(row.provider))}</td>`,
+      model: `<td class="model-name" title="${escape(row.model)}">${escape(niceModel(row.model))}</td>`,
+      account: `<td><span class="account-pill">${escape(niceAccount(row.account))}</span></td>`,
+      all: "<td>All usage</td>",
+    })[dim];
   $("ledger-body").innerHTML = grouped.length
     ? grouped
         .map(
           (row) =>
-            `<tr><td title="${escape(row.project)}"><button class="table-project" data-project="${escape(row.project)}" title="Filter by ${escape(row.project)}">${escape(row.project)}</button></td><td class="model-name" title="${escape(row.model)}">${escape(niceModel(row.model))}</td><td><span class="account-pill">${escape(niceAccount(row.account))}</span></td>${numbers(row)}</tr>`,
+            `<tr>${shown.map((dim) => cell(dim, row)).join("")}${numbers(row)}</tr>`,
         )
         .join("")
     : '<tr><td colspan="12" class="table-empty">No usage matches this view. Try a longer period or clear your filters.</td></tr>';
   $("ledger-foot").innerHTML = grouped.length
-    ? `<tr><td colspan="3">Total</td>${numbers(sum)}</tr>`
+    ? `<tr><td colspan="${shown.length}">Total</td>${numbers(sum)}</tr>`
     : "";
 }
 async function load() {
@@ -605,6 +642,16 @@ $("ledger-body").addEventListener("click", (event) => {
     render();
   }
 });
+document.querySelectorAll(".ledger-grouping [data-dim]").forEach((button) =>
+  button.addEventListener("click", () => {
+    const dim = button.dataset.dim;
+    state.by = ledgerDimensions.filter((d) =>
+      d === dim ? !state.by.includes(d) : state.by.includes(d),
+    );
+    writeURL();
+    render();
+  }),
+);
 document.querySelectorAll("[data-sort]").forEach((button) =>
   button.addEventListener("click", () => {
     state.direction =

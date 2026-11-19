@@ -353,6 +353,25 @@
                 placeholder="Search usage…"
             /></label>
           </div>
+          <div class="ledger-grouping">
+            <span id="ledger-group-label">Group by</span>
+            <div
+              class="small-segment"
+              role="group"
+              aria-labelledby="ledger-group-label"
+            >
+              <button type="button" data-dim="project" aria-pressed="true">
+                Project</button
+              ><button type="button" data-dim="provider" aria-pressed="false">
+                Provider</button
+              ><button type="button" data-dim="model" aria-pressed="true">
+                Model</button
+              ><button type="button" data-dim="account" aria-pressed="true">
+                Subscription
+              </button>
+            </div>
+            <span id="ledger-group-note" class="ledger-group-note"></span>
+          </div>
           <div class="table-scroll">
             <table>
               <caption class="sr-only">
@@ -361,13 +380,19 @@
               </caption>
               <thead>
                 <tr>
-                  <th scope="col">
+                  <th scope="col" data-dim="project">
                     <button data-sort="project">Project</button>
                   </th>
-                  <th scope="col"><button data-sort="model">Model</button></th>
-                  <th scope="col">
-                    <button data-sort="account">Account</button>
+                  <th scope="col" data-dim="provider" hidden>
+                    <button data-sort="provider">Provider</button>
                   </th>
+                  <th scope="col" data-dim="model">
+                    <button data-sort="model">Model</button>
+                  </th>
+                  <th scope="col" data-dim="account">
+                    <button data-sort="account">Subscription</button>
+                  </th>
+                  <th scope="col" data-dim="all" hidden>Scope</th>
                   <th scope="col" class="numeric">
                     <button data-sort="requests">Requests</button>
                   </th>

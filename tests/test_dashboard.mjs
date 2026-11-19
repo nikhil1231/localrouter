@@ -6,6 +6,9 @@ import {
   groupRows,
   timeline,
   csv,
+  providerOf,
+  ledgerColumns,
+  ledgerRows,
 } from "../src/localrouter/web/data.mjs";
 
 const rows = [
@@ -95,4 +98,38 @@ test("export preserves exact values and neutralises spreadsheet formulas", () =>
   assert.ok(text.includes('"\'=malicious, ""formula"""'));
   assert.ok(text.includes("1970-01-02T00:00:00.000Z"));
   assert.ok(text.endsWith(',"1000","35","38"'));
+});
+
+const providers = new Map([["a", "claude"], ["b", "claude"], ["c", "codex"]]);
+const mixed = [
+  ...rows,
+  { ...rows[0], project: "my-agent", model: "codex/gpt", account: "c" },
+];
+test("provider comes from the account, then the account id, then the model", () => {
+  assert.equal(providerOf({ account: "a" }, providers), "claude");
+  assert.equal(providerOf({ account: "claude-b" }), "claude");
+  assert.equal(providerOf({ account: "x", model: "anthropic/sonnet" }), "claude");
+  assert.equal(providerOf({ account: "x", model: "agy/gemini" }), "agy");
+  assert.equal(providerOf({ account: "x", model: "mystery" }), "unknown");
+});
+test("provider is only its own column when no model or subscription is grouped", () => {
+  assert.deepEqual(ledgerColumns(["project", "provider"]).columns, ["project", "provider"]);
+  assert.deepEqual(ledgerColumns(["provider", "model"]).columns, ["model"]);
+  assert.equal(ledgerColumns(["account"]).providerImplied, true);
+  assert.deepEqual(ledgerColumns(["account", "project", "model"]).columns, ["project", "model", "account"]);
+  assert.deepEqual(ledgerColumns([]).columns, []);
+});
+test("merging subscriptions, per project or overall, never changes the totals", () => {
+  const all = totals(mixed).total_tokens;
+  const byProvider = ledgerRows(mixed, ["provider"], providers);
+  assert.equal(byProvider.length, 2);
+  assert.equal(byProvider.find((r) => r.provider === "claude").total_tokens, 68);
+  const perProject = ledgerRows(mixed, ["project", "provider"], providers);
+  assert.equal(perProject.length, 3);
+  assert.ok(perProject.some((r) => r.project === "my-agent" && r.provider === "claude" && r.total_tokens === 58));
+  assert.equal(ledgerRows(mixed, ["project", "model", "account"], providers).length, 4);
+  const everything = ledgerRows(mixed, [], providers);
+  assert.equal(everything.length, 1);
+  for (const view of [byProvider, perProject, everything])
+    assert.equal(totals(view).total_tokens, all);
 });

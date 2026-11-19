@@ -47,6 +47,37 @@ export function groupRows(rows, keys) {
   }
   return [...groups.values()];
 }
+export const ledgerDimensions = ["project", "provider", "model", "account"];
+const providerIds = ["claude", "codex", "agy"];
+// A row's provider: from the configured account if known, else from the account id or model prefix.
+export function providerOf(row, byAccount = new Map()) {
+  if (byAccount.has(row.account)) return byAccount.get(row.account);
+  const fromAccount = String(row.account || "").split("-")[0];
+  if (providerIds.includes(fromAccount)) return fromAccount;
+  const prefix = String(row.model || "").split("/")[0];
+  if (prefix === "anthropic") return "claude";
+  return providerIds.includes(prefix) ? prefix : "unknown";
+}
+// The ledger's columns for a chosen "group by" set. Every model and every subscription belongs to
+// exactly one provider, so Provider adds nothing beside either and is only its own column when
+// neither is grouped. No columns at all is one row for everything.
+export function ledgerColumns(selected) {
+  const on = new Set(selected);
+  const providerImplied = on.has("model") || on.has("account");
+  return {
+    providerImplied,
+    columns: ledgerDimensions.filter((dim) =>
+      dim === "provider" ? on.has(dim) && !providerImplied : on.has(dim),
+    ),
+  };
+}
+export function ledgerRows(rows, selected, byAccount) {
+  const { columns } = ledgerColumns(selected);
+  return groupRows(
+    rows.map((row) => ({ ...row, provider: providerOf(row, byAccount) })),
+    columns,
+  );
+}
 export function timeline(rows, since, now, granularity, all = false) {
   const step = granularity === "hour" ? 3600 : 86400;
   const first =
