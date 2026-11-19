@@ -14,6 +14,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 WEB = Path(__file__).with_name("web")
+WIDGET = "https://widgets.example.com"   # the Widget button (script) and its panel (frame)
 ASSETS = {
     "app.js": "application/javascript",
     "data.mjs": "application/javascript",
@@ -101,8 +102,9 @@ def create_dashboard_app(
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "same-origin",
                 "X-Frame-Options": "DENY",
-                "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; "
-                "img-src 'self' data:; connect-src 'self'; font-src 'self'; "
+                "Content-Security-Policy": f"default-src 'self'; script-src 'self' {WIDGET}; "
+                f"style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; "
+                f"frame-src {WIDGET}; font-src 'self'; "
                 "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
             }
         )

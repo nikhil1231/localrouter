@@ -71,7 +71,10 @@ def test_dashboard_is_a_read_only_origin_with_a_fixed_stats_source():
         headers = {"Cf-Access-Jwt-Assertion": "signed-test"}
         page = client.get("/", headers=headers)
         assert page.status_code == 200 and "Token activity" in page.text
-        assert "script-src 'self'" in page.headers["Content-Security-Policy"]
+        csp = page.headers["Content-Security-Policy"]
+        assert "script-src 'self' https://widgets.example.com;" in csp
+        assert "frame-src https://widgets.example.com;" in csp
+        assert "frame-ancestors 'none'" in csp
         assert page.headers["Cache-Control"] == "no-store"
         for path in (
             "/assets/app.js",
