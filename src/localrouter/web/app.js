@@ -657,5 +657,79 @@ document.addEventListener("visibilitychange", () => {
   )
     load();
 });
+// The Update button: asks the host to deploy the latest main (see bin/localrouter-update in the
+// infra repo). The dashboard restarts as part of that, so polling shrugs off failed requests.
+const update = { timer: null, asked: false, seen: null, down: false };
+function updateView(st) {
+  const button = $("update"), note = $("update-status");
+  const busy = st.state === "queued" || st.state === "running" || update.down;
+  button.disabled = busy;
+  button.querySelector("svg").classList.toggle("spin", busy);
+  let text = "";
+  if (update.down) text = "Restarting…";
+  else if (st.state === "queued") text = "Update queued…";
+  else if (st.state === "running")
+    text = `Updating${st.to ? " to " + st.to.slice(0, 7) : ""}…`;
+  else if (st.finished_at && st.now - st.finished_at < 600) {
+    if (st.state === "done") text = `Updated to ${st.to.slice(0, 7)}`;
+    else if (st.state === "current") text = "Already up to date";
+    else if (st.state === "failed") text = st.message || "Update failed";
+  }
+  note.hidden = !text;
+  note.textContent = text;
+  note.dataset.state = st.state;
+  note.title = st.subject || (st.log || []).slice(-8).join("\n");
+}
+async function pollUpdate() {
+  let st;
+  try {
+    const response = await fetch("/api/update", { cache: "no-store" });
+    if (!response.ok) throw new Error(String(response.status));
+    st = await response.json();
+    update.down = false;
+  } catch {
+    update.down = true; // the dashboard is being recreated: keep trying
+    updateView({ state: "running" });
+    update.timer = setTimeout(pollUpdate, 3000);
+    return;
+  }
+  if (!st.enabled) return;
+  $("update").hidden = false;
+  updateView(st);
+  if (st.state === "queued" || st.state === "running") {
+    update.asked = true; // also when the page was opened mid-update
+    update.timer = setTimeout(pollUpdate, 3000);
+  } else if (update.asked && st.state === "done" && st.finished_at !== update.seen) {
+    update.asked = false;
+    setTimeout(() => location.reload(), 1500); // the new version's page and scripts
+  } else {
+    update.asked = false;
+    update.seen = st.finished_at;
+  }
+}
+$("update").addEventListener("click", async () => {
+  if (
+    !confirm(
+      "Update LocalRouter?\n\nThis pulls the latest main from GitHub, rebuilds, and restarts the router. Requests in flight are cut off for a few seconds. A failed health check rolls back automatically.",
+    )
+  )
+    return;
+  $("update").disabled = true;
+  try {
+    const response = await fetch("/api/update", {
+      method: "POST",
+      headers: { "X-LocalRouter-Dashboard": "update" },
+    });
+    if (response.status !== 202 && response.status !== 409)
+      throw new Error(String(response.status));
+    update.asked = true;
+    clearTimeout(update.timer);
+    pollUpdate();
+  } catch {
+    $("update").disabled = false;
+    updateView({ state: "failed", message: "Could not start the update.", now: 1, finished_at: 1 });
+  }
+});
+pollUpdate();
 periods();
 load();

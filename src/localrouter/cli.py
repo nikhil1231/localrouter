@@ -139,6 +139,7 @@ def main():
                 audience=os.environ.get("DASHBOARD_ACCESS_AUD", ""),
                 source_url=os.environ.get("DASHBOARD_ROUTER_URL", "http://127.0.0.1:8787"),
                 token=os.environ.get("LOCALROUTER_TOKEN"),
+                update_dir=os.environ.get("DASHBOARD_UPDATE_DIR"),
             )
             uvicorn.run(app, host=args.host, port=args.port, access_log=False, proxy_headers=False)
             return

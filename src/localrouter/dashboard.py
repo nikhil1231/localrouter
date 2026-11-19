@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import os
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -80,11 +82,67 @@ class StatsSource:
         return json.loads(body)
 
 
+class UpdateChannel:
+    """The button's line to the host. The dashboard has no Docker or systemd access, so it drops
+    `request` in a directory it shares with the host; the host's infra-localrouter-update.path starts
+    bin/localrouter-update, which deploys the latest main and keeps `status.json` current there."""
+
+    STATES = {"running", "done", "current", "failed"}
+    LOG_LINES, STALE_SECS = 30, 35 * 60
+
+    def __init__(self, directory):
+        self.dir = Path(directory)
+        self.request_file = self.dir / "request"
+
+    def status(self):
+        try:
+            raw = json.loads((self.dir / "status.json").read_text())
+            if not isinstance(raw, dict):
+                raise ValueError
+        except (OSError, ValueError):
+            raw = {}
+        state = raw.get("state") if raw.get("state") in self.STATES else "idle"
+        if state == "running" and time.time() - float(raw.get("started_at") or 0) > self.STALE_SECS:
+            state, raw["message"] = "failed", "The update stopped without reporting back."
+        if state not in ("running",) and self.request_file.exists():
+            state = "queued"
+
+        def text(key, n):
+            return str(raw.get(key) or "")[:n]
+
+        return {
+            "enabled": True,
+            "now": time.time(),
+            "state": state,
+            "started_at": raw.get("started_at"),
+            "finished_at": raw.get("finished_at"),
+            "from": text("from", 12),
+            "to": text("to", 12),
+            "subject": text("subject", 200),
+            "message": text("message", 300),
+            "log": [str(line)[:300] for line in (raw.get("log") or [])[-self.LOG_LINES :]],
+        }
+
+    def request(self):
+        """True if a request was queued; False if an update is already queued or running."""
+        if self.status()["state"] in ("queued", "running"):
+            return False
+        try:
+            fd = os.open(self.request_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            return False
+        with os.fdopen(fd, "w") as handle:
+            json.dump({"at": time.time()}, handle)
+        return True
+
+
 def create_dashboard_app(
-    *, team, audience, source_url="http://127.0.0.1:8787", token=None, validator=None, source=None
+    *, team, audience, source_url="http://127.0.0.1:8787", token=None, validator=None, source=None,
+    update_dir=None,
 ):
     validator = validator or AccessValidator(team, audience)
     source = source or StatsSource(source_url, token)
+    updates = UpdateChannel(update_dir) if update_dir else None
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -132,5 +190,27 @@ def create_dashboard_app(
             return JSONResponse(
                 {"error": "Usage statistics are temporarily unavailable. Try refreshing."}, 503
             )
+
+    @app.get("/api/update")
+    async def update_status():
+        if not updates:
+            return {"enabled": False}
+        return await asyncio.to_thread(updates.status)
+
+    @app.post("/api/update")
+    async def update_start(request: Request):
+        if not updates:
+            return JSONResponse({"error": "Updating from the dashboard is not set up."}, 404)
+        # The Access cookie rides along on cross-site requests, so insist on a header a page on
+        # another origin cannot add without a CORS preflight (which this app never answers), and
+        # on a same-origin Origin if the browser sends one.
+        origin = request.headers.get("origin")
+        if request.headers.get("x-localrouter-dashboard") != "update" or (
+            origin and urlsplit(origin).netloc != request.headers.get("host")
+        ):
+            return JSONResponse({"error": "Refused: not a dashboard request."}, 403)
+        if not await asyncio.to_thread(updates.request):
+            return JSONResponse({"error": "An update is already in progress."}, 409)
+        return JSONResponse(await asyncio.to_thread(updates.status), 202)
 
     return app
