@@ -3,6 +3,9 @@
 # trusted_networks. Wildcard binds are refused by design. Other networks (the internal `pg` one, for
 # the database) are for outgoing connections only, so nothing is served there.
 set -eu
+if [ "$#" -gt 0 ]; then
+    exec "$@"
+fi
 hosts=""
 for ip in $(python - <<'PY'
 import socket, tomllib

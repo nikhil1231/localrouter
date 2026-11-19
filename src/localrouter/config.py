@@ -17,6 +17,8 @@ class Account(StrictModel):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     provider: Provider = "claude"
     config_dir: Path
+    # The same profile as seen by host CLI clients (the service may run in Docker).
+    cli_config_dir: Path | None = None
     enabled: bool = True
 
 

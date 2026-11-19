@@ -6,13 +6,14 @@ import os
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException
 
 from .access import LocalAccess
+from .cli_routes import router as cli_router
 from .errors import GatewayError
 from .schemas import ChatRequest, QuotaObservation
 from .service import Job, Service
@@ -283,6 +284,28 @@ def create_app(settings, token=None, adapter=None):
         )
         return {"status": "recorded", "source": "manual"}
 
+    @app.get("/admin/dashboard", dependencies=[Depends(authorize)])
+    async def dashboard(days: str = Query(default="7", pattern=r"^(1|7|30|90|365|all)$")):
+        now = time.time()
+        duration = int(days) if days != "all" else 36500
+        granularity = "hour" if duration == 1 else "day"
+        bucket = 3600 if granularity == "hour" else 86400
+        # Include complete UTC buckets, including the current partial bucket.
+        count = 24 if granularity == "hour" else duration
+        since = int(now // bucket * bucket) - (count - 1) * bucket
+        service = app.state.service
+        rows = service.store.usage.query(since, ("project", "model", "account"), granularity)
+        return {
+            "generated_at": int(now),
+            "since": since,
+            "granularity": granularity,
+            "rows": rows,
+            "accounts": (await accounts())["accounts"],
+            "hourly_days": settings.usage_hourly_days,
+            "retention_days": settings.usage_retention_days,
+            "quota_max_age": settings.quota_max_age,
+        }
+
     @app.get("/admin/usage", dependencies=[Depends(authorize)])
     async def usage(
         days: float = 7,
@@ -408,4 +431,5 @@ def create_app(settings, token=None, adapter=None):
             background=BackgroundTask(job.close),
         )
 
+    app.include_router(cli_router, dependencies=[Depends(authorize)])
     return app

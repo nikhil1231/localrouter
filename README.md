@@ -1,8 +1,47 @@
 # LocalRouter
 
-A local subscription-backed chat gateway with an OpenRouter-compatible **text Chat Completions** interface. It runs authenticated Claude Code, Codex and Antigravity (`agy`) CLI sessions and returns JSON or SSE responses. Client tool calling, images, structured output, and the dashboard are not implemented yet.
+A local subscription-backed chat gateway with an OpenRouter-compatible **text Chat Completions** interface and a native Claude CLI bridge. It runs authenticated Claude Code, Codex and Antigravity (`agy`) CLI sessions. The HTTP chat interface returns JSON or SSE; client tool calling, images and structured output are not implemented in that chat interface. The CLI bridge preserves Claude's native tools, MCP, permissions, schemas and sessions.
 
 See [COMPATIBILITY.md](COMPATIBILITY.md) for the exact supported contract and [PLAN.md](PLAN.md) for the roadmap.
+
+## Usage dashboard
+
+The read-only dashboard at **https://router.example.com** uses the existing Cloudflare Tunnel and
+the owner-only Access sign-in policy. It includes token and request trends, cache efficiency,
+project/model/account filters, subscription allowance observations, a sortable ledger, CSV export,
+and light/dark themes. It refreshes once a minute while visible. Unknown and stale quota readings
+are labelled explicitly; token counts do not imply a subscription quota percentage.
+
+The stack runs `localrouter dashboard --host 0.0.0.0 --port 8788` in `localrouter-dashboard`, a
+separate origin with no account/data mounts, database credentials or published host port. It reads
+only `/admin/dashboard` from the private API. Its only data route is `GET /api/usage`, and every
+page, asset and data request validates the Access JWT's RS256 signature, issuer, lifetime and
+application audience. The inference API and its existing local/browser boundary are unchanged.
+
+Configuration is through `DASHBOARD_ACCESS_TEAM`, `DASHBOARD_ACCESS_AUD`, and
+`DASHBOARD_ROUTER_URL` (default `http://127.0.0.1:8787`). `LOCALROUTER_TOKEN` supports a source in
+token-authenticated mode. The dashboard refuses to start without its Access settings. All assets,
+including Chart.js 4.6.1 (MIT), are self-hosted; no external scripts, fonts or analytics are loaded.
+
+Charts use complete UTC buckets and the current partial bucket: hourly for the 24-hour view,
+daily for longer periods. The first and last buckets can overlap the requested boundary. All-time
+starts at the earliest recorded bucket. Ledger values are exact aggregates; compact chart labels
+can be inspected via tooltips or exported as CSV. Cache hit rate is cache-read input divided by
+all input (uncached + cache read + cache write). Input:output ratio divides all input by output
+and displays input tokens per output token. Mean duration uses the recorded aggregate duration.
+The ledger's Total input column includes uncached input, cache reads and cache writes.
+Charts show those three input components separately, so they are counted only once.
+
+After UI changes, rebuild the shared image and update both services:
+
+```bash
+cd deploy/localrouter
+docker compose up -d --build --wait
+```
+
+Dashboard checks: `node --test tests/test_dashboard.mjs` and `uv run pytest -q tests/test_dashboard.py`
+(the Python suite requires `TEST_DATABASE_URL`). Browser QA covers real usage on desktop and mobile,
+themes, filters, CSV, chart grouping, periods, empty results, and failed-refresh recovery.
 
 ## Running instance
 
@@ -30,12 +69,12 @@ The application checks the actual TCP peer address against `trusted_networks` an
 
 | Account | Login | Models |
 | --- | --- | --- |
-| `claude-a` | `~/.claude` (Pro), shared with the host | `anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`, `claude/sonnet`, `claude/opus` |
-| `claude-b` | **not logged in; disabled** | same Claude models once enabled |
+| `claude-a` | `~/.local/share/localrouter/claude-b`, enabled in the deployed stack | `anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`, `claude/sonnet`, `claude/opus` |
+| `claude-b` | `~/.claude`, enabled in the deployed stack | same Claude models |
 | `codex` | `~/.codex` (ChatGPT), shared with the host | `codex/gpt-6-astra` |
 | `agy` | its own HOME, `~/.local/share/localrouter/agy-home`, seeded with a copy of the OAuth token | `agy/gemini-3.8-flash-{high,medium,low}`, `agy/claude-sonnet-4-6`, `agy/claude-opus-4-6-thinking`, `agy/gpt-oss-120b-medium` |
 
-The model ID fixes the provider; requests never fall back to another provider. Claude is the only provider with live quota observations and streaming deltas. Codex and agy deliver the final text as a single chunk, take no resumed session (each turn replays the visible transcript) and report usage without quota. `claude-b` needs a second subscription login (`CLAUDE_CONFIG_DIR=~/.local/share/localrouter/claude-b claude auth login --claudeai`), then `enabled = true`.
+The model ID fixes the provider; requests never fall back to another provider. Claude is the only provider with live quota observations and streaming deltas. Codex and agy deliver the final text as a single chunk, take no resumed session (each turn replays the visible transcript) and report usage without quota. The deployed Claude account IDs were swapped deliberately; the sample configuration still starts with one account enabled.
 
 Containment: Claude runs with tools and MCP off. Codex runs ephemeral, read-only, ignoring user config, with the shell and other tool features switched off. **agy's file-reading and web tools cannot be disabled** (headless mode only auto-denies commands), so an agy prompt can read anything the container can see: its HOME (including its OAuth token), `/data`, and the mounted Claude and Codex account directories. The container is read-only, drops all capabilities and has no secrets other than those accounts.
 
@@ -78,7 +117,7 @@ This checkout is already initialized. `init` refuses to overwrite `localrouter.t
 
 The subscriptions belong to two organizations sharing an email address. Their organization IDs distinguish them. Each organization needs a separate saved CLI profile for simultaneous routing.
 
-The currently selected default profile is connected. The second profile is disabled pending login. (In the Docker stack its directory is `~/.local/share/localrouter/claude-b`, mounted as `/accounts/claude-b`; set `CLAUDE_CONFIG_DIR` to that and enable the entry in `deploy/localrouter/localrouter.toml`.) Outside Docker:
+Both deployed profiles are connected and enabled. The sample configuration leaves the second profile disabled until login. (In the Docker stack its directory is `~/.local/share/localrouter/claude-b`, mounted as `/accounts/claude-b`; set `CLAUDE_CONFIG_DIR` to that and enable the entry in `deploy/localrouter/localrouter.toml`.) Outside Docker:
 
 ```bash
 mkdir -p .localrouter/accounts/claude-b
@@ -141,6 +180,59 @@ One worker and one CLI process run by default. Queue size, execution time, body 
 The gateway does not enable paid overage; it stops if the CLI reports overage use. This is detection after an event, not a guarantee against charges if extra usage was already enabled on the account.
 
 SQLite stores canonical history and idempotent responses. Claude stores its native transcripts in the account directory. Diagnostic prompt logging is not enabled, but conversation state is plaintext on disk under private filesystem permissions. Automatic retention/deletion is not yet implemented. Never delete your whole default `~/.claude` directory to clean this project. Temporary data and tests use disk, never `/dev/shm`.
+
+## Native Claude CLI bridge (Agent and errands)
+
+`bin/localrouter-claude` is a stdlib-only host executable; it does not require the service's
+virtualenv. Use it wherever a caller would launch `claude`:
+
+```bash
+LOCALROUTER_PROJECT=my-agent /path/to/localrouter/bin/localrouter-claude \
+  -p 'Say hello' --model sonnet --output-format json
+```
+
+All Claude arguments are forwarded unchanged to `~/.local/bin/claude` (override with
+`LOCALROUTER_CLAUDE_BINARY`). The working directory, stdin, stderr, native stdout and exit code
+are preserved. The bridge chooses `CLAUDE_CONFIG_DIR` through the running service and removes
+inherited API keys, OAuth overrides and alternative-provider settings. `LOCALROUTER_URL` defaults
+to `http://127.0.0.1:8787`; `LOCALROUTER_TOKEN` supports token-authenticated services.
+
+`LOCALROUTER_ACCOUNT` optionally selects an enabled account ID for a new conversation (`auto`
+is the default). A resumed conversation cannot change accounts. `LOCALROUTER_SELECTION_FILE`
+optionally receives a private JSON file with the selected account ID and routing reason, or a
+startup error. Native stdout stays unchanged; the metadata contains no credentials or profile paths.
+Widget uses these options with `LOCALROUTER_PROJECT=widget`.
+
+Configure each account's `cli_config_dir` as its **host** profile path when the service runs in
+Docker; `config_dir` remains the service/container path. These must refer to the same login.
+`GET /cli/accounts` exposes paths, never credentials. `POST /cli/runs` selects an account;
+`/cli/runs/{id}/result`, `/quota` and `/close` record metadata only. These routes use the same
+access controls as the chat API.
+
+Native JSON results are counted per turn, including multiple turns in a persistent stream-json
+process. Quota observations come from stream-json rate-limit events. Plain-text/interactive output
+passes through but has no token telemetry. Headless resume requires an explicit UUID, rather than
+`--continue` or a session picker. Sessions and forks remain pinned to their original profile;
+legacy sessions are found under the host profiles' `projects/*/<uuid>.jsonl`. An unavailable
+session account fails explicitly. The bridge never replays tool-using turns on another account.
+
+Processes remain owned and limited by their caller; they do not consume the chat API's process
+semaphore or inherit its three-minute timeout. Agent retains its own two-process live pool and
+run timeouts. Its cancellation stops the entire process group, including MCP children. No prompt,
+response or tool output goes to the control plane. Failed telemetry delivery is queued privately
+under `~/.local/state/localrouter/reports` (override `LOCALROUTER_REPORT_DIR`) and replayed on the
+next invocation; result sequence numbers prevent duplicate accounting.
+
+For isolated commands, `bin/localrouter-exec --project my-agent --model opus --credential-copy DIR
+--minimum-ttl SECONDS -- docker run ... claude ...` selects centrally, copies only an access
+credential into DIR and observes the command's JSON stdout. Profiles with tokens expiring before
+the minimum TTL are excluded. Refresh credentials never enter the brain container. Agent uses
+this for errands, keeping its existing private credential mount, internal network, egress proxy
+and cleanup. The host wrapper makes all LocalRouter requests; no new brain network access is needed.
+
+Agent defaults `AGENT_CLAUDE` and `AGENT_LOCALROUTER_EXEC` to the sibling checkout's bridge
+executables. All its calls are attributed to `my-agent`, visible at
+`/admin/usage?project=my-agent&by=project,model,account&format=table`.
 
 ## Development
 

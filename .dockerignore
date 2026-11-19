@@ -6,4 +6,5 @@
 **/__pycache__
 tests
 *.md
+!src/localrouter/web/vendor/Chart.js-LICENSE.md
 localrouter.toml

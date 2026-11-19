@@ -32,6 +32,14 @@ class Store:
                 account TEXT PRIMARY KEY, last_used DOUBLE PRECISION NOT NULL DEFAULT 0,
                 cooldown DOUBLE PRECISION NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS cli_sessions (
+                id TEXT PRIMARY KEY, account TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS cli_runs (
+                id TEXT PRIMARY KEY, project TEXT NOT NULL, model TEXT NOT NULL,
+                account TEXT NOT NULL, created DOUBLE PRECISION NOT NULL,
+                sequence BIGINT NOT NULL DEFAULT 0, closed BIGINT NOT NULL DEFAULT 0
+            );
             COMMIT;
         """)
         # A killed worker cannot promise the upstream turn never happened.

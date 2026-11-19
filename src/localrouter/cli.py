@@ -124,8 +124,24 @@ def main():
         help="Numeric bind address; repeat for loopback and a Docker bridge (default: 127.0.0.1)",
     )
     sub.add_parser("status", help="Show the configuration location and configured accounts")
+    dashboard = sub.add_parser(
+        "dashboard", help="Serve the Cloudflare Access protected usage dashboard"
+    )
+    dashboard.add_argument("--host", default="127.0.0.1")
+    dashboard.add_argument("--port", type=int, default=8788)
     args = parser.parse_args()
     try:
+        if args.command == "dashboard":
+            from .dashboard import create_dashboard_app
+
+            app = create_dashboard_app(
+                team=os.environ.get("DASHBOARD_ACCESS_TEAM", ""),
+                audience=os.environ.get("DASHBOARD_ACCESS_AUD", ""),
+                source_url=os.environ.get("DASHBOARD_ROUTER_URL", "http://127.0.0.1:8787"),
+                token=os.environ.get("LOCALROUTER_TOKEN"),
+            )
+            uvicorn.run(app, host=args.host, port=args.port, access_log=False, proxy_headers=False)
+            return
         if args.command == "init":
             initialize(args.config)
             return

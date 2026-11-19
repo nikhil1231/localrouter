@@ -193,6 +193,7 @@ def table(rows, keys):
         "input",
         "cache_read",
         "cache_write",
+        "prompt_tokens",
         "output",
         "total_tokens",
     ]

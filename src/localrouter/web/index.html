@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="LocalRouter usage, cache efficiency and subscription allowances."
+    />
+    <title>Usage overview · LocalRouter</title>
+    <link rel="icon" href="/assets/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/assets/style.css" />
+    <script src="/assets/vendor/chart.umd.js" defer></script>
+    <script type="module" src="/assets/app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to usage overview</a>
+    <aside class="sidebar" aria-label="Workspace navigation">
+      <a class="brand" href="/" aria-label="LocalRouter home"
+        ><img src="/assets/icon.svg" width="36" height="36" alt="" /><span
+          >LocalRouter<span class="brand-caption"
+            >Your subscriptions, together.</span
+          ></span
+        ></a
+      >
+      <div class="nav-label">WORKSPACE</div>
+      <nav>
+        <a class="nav-item active" href="#overview"
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" /></svg
+          >Overview</a
+        >
+        <a class="nav-item" href="#subscriptions"
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="3" />
+            <path d="M3 10h18m-13 5h3" /></svg
+          >Subscriptions</a
+        >
+        <a class="nav-item" href="#ledger"
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="4" y="3" width="16" height="18" rx="2" />
+            <path d="M8 8h8M8 12h8M8 16h5" /></svg
+          >Usage ledger</a
+        >
+      </nav>
+      <div class="sidebar-note">
+        <span class="note-mark">↳</span><strong>A little clarity.</strong>
+        <p>See where your tokens go, and how much room is left.</p>
+      </div>
+      <div class="sidebar-bottom">
+        <span class="lock-icon" aria-hidden="true">▣</span>
+        <div>
+          <strong>Private workspace</strong
+          ><span>Protected by Cloudflare Access</span>
+        </div>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="breadcrumb">
+          Workspace <span>/</span> <strong>Usage overview</strong>
+        </div>
+        <div class="topbar-actions">
+          <span id="connection" class="connection"><i></i>Connecting</span
+          ><button
+            id="theme"
+            class="icon-button"
+            type="button"
+            aria-label="Switch colour theme"
+            title="Switch colour theme"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M20.5 13.2A8.5 8.5 0 0 1 10.8 3.5a8.5 8.5 0 1 0 9.7 9.7Z"
+              />
+            </svg></button
+          ><a href="/cdn-cgi/access/logout" class="sign-out">Sign out</a>
+        </div>
+      </header>
+      <main id="main" aria-busy="true">
+        <section id="overview" class="intro">
+          <div>
+            <div class="eyebrow">USAGE OVERVIEW</div>
+            <h1>A clearer view of your usage.</h1>
+            <p>
+              Tokens, cache efficiency and subscription capacity, all in one
+              place.
+            </p>
+          </div>
+          <button id="export" class="button secondary" type="button" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4" /></svg
+            >Export CSV
+          </button>
+        </section>
+        <div class="toolbar">
+          <div class="period-control" role="group" aria-label="Usage period">
+            <button type="button" data-days="1" aria-pressed="false">24h</button
+            ><button type="button" data-days="7" aria-pressed="true">
+              7 days</button
+            ><button type="button" data-days="30" aria-pressed="false">
+              30 days</button
+            ><button type="button" data-days="90" aria-pressed="false">
+              90 days</button
+            ><button type="button" data-days="365" aria-pressed="false">
+              1 year</button
+            ><button type="button" data-days="all" aria-pressed="false">
+              All time
+            </button>
+          </div>
+          <div class="toolbar-end">
+            <span id="range-label">Loading recorded usage</span
+            ><button
+              id="refresh"
+              class="icon-button"
+              type="button"
+              aria-label="Refresh usage"
+              title="Refresh usage"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M20 7v5h-5M4 17v-5h5M6.1 6.1A8 8 0 0 1 19.5 10M4.5 14A8 8 0 0 0 17.9 17.9"
+                />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="error" class="error-banner" role="alert" hidden>
+          <span id="error-text"></span
+          ><button id="retry" type="button">Try again</button>
+        </div>
+        <div class="filters">
+          <label
+            >Project<select id="project">
+              <option value="">All projects</option>
+            </select></label
+          ><label
+            >Model<select id="model">
+              <option value="">All models</option>
+            </select></label
+          ><label
+            >Account<select id="account">
+              <option value="">All accounts</option>
+            </select></label
+          ><button id="clear" class="text-button" type="button" hidden>
+            Clear filters</button
+          ><span id="filter-count" class="filter-count"></span>
+        </div>
+        <section class="metrics" aria-label="Usage summary">
+          <article class="metric-card">
+            <div class="metric-label">
+              Total tokens<span class="metric-icon coral" aria-hidden="true"
+                >◈</span
+              >
+            </div>
+            <div class="metric-value" id="total-tokens">—</div>
+            <div class="metric-detail" id="token-detail">
+              Input, output and cached tokens
+            </div>
+            <svg
+              class="sparkline"
+              id="token-spark"
+              viewBox="0 0 120 30"
+              aria-hidden="true"
+            ></svg>
+          </article>
+          <article class="metric-card">
+            <div class="metric-label">
+              Input:output ratio<span class="metric-icon purple" aria-hidden="true"
+                >↔</span
+              >
+            </div>
+            <div class="metric-value" id="input-output-ratio">—</div>
+            <div class="metric-detail" id="ratio-detail">
+              Total input tokens per output token
+            </div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-label">
+              Requests<span class="metric-icon blue" aria-hidden="true">⌁</span>
+            </div>
+            <div class="metric-value" id="requests">—</div>
+            <div class="metric-detail" id="request-detail">
+              Completed requests and conversation turns
+            </div>
+            <svg
+              class="sparkline"
+              id="request-spark"
+              viewBox="0 0 120 30"
+              aria-hidden="true"
+            ></svg>
+          </article>
+          <article class="metric-card">
+            <div class="metric-label">
+              Cache hit rate<span class="metric-icon green" aria-hidden="true"
+                >◎</span
+              >
+            </div>
+            <div class="metric-value" id="cache-rate">—</div>
+            <div class="metric-detail" id="cache-detail">
+              Cache reads as a share of all input
+            </div>
+            <div class="metric-mini-bar"><span id="cache-mini"></span></div>
+          </article>
+        </section>
+        <div class="primary-charts">
+          <section class="panel trend-panel">
+            <div class="panel-heading">
+              <div>
+                <h2>Token activity</h2>
+                <p id="trend-caption">Your usage over time</p>
+              </div>
+              <span class="small-tag" id="bucket-label">Daily</span>
+            </div>
+            <div class="chart-legend" id="token-legend">
+              <span><i class="legend-input"></i>Uncached input</span
+              ><span><i class="legend-read"></i>Cache read</span
+              ><span><i class="legend-write"></i>Cache write</span
+              ><span><i class="legend-output"></i>Output</span>
+            </div>
+            <div class="chart-area trend-chart">
+              <canvas
+                id="trend"
+                role="img"
+                aria-label="Token usage over time, broken down into uncached input, cache reads, cache writes and output"
+              ></canvas>
+              <div class="chart-empty" id="trend-empty" hidden>
+                <strong>No usage in this view yet</strong
+                ><span>Try a longer period or clear your filters.</span>
+              </div>
+            </div>
+          </section>
+          <section class="panel mix-panel">
+            <div class="panel-heading">
+              <div>
+                <h2>Token mix</h2>
+                <p>Input includes uncached tokens, cache reads and cache writes.</p>
+              </div>
+            </div>
+            <div class="donut-wrap">
+              <canvas
+                id="mix"
+                role="img"
+                aria-label="Share of tokens used for uncached input, cache reads, cache writes and output"
+              ></canvas>
+              <div class="donut-centre">
+                <strong id="mix-total">—</strong><span>total tokens</span>
+              </div>
+            </div>
+            <div id="mix-legend" class="mix-legend"></div>
+          </section>
+        </div>
+        <section id="subscriptions" class="subscription-section">
+          <div class="section-heading">
+            <div>
+              <h2>Subscription allowances</h2>
+              <p>Current account-wide readings, across all apps.</p>
+            </div>
+            <span class="subtle" id="quota-count"></span>
+          </div>
+          <div id="accounts" class="account-grid">
+            <div class="account-skeleton">Loading account observations…</div>
+          </div>
+        </section>
+        <div class="secondary-charts">
+          <section class="panel">
+            <div class="panel-heading">
+              <div>
+                <h2>Usage breakdown</h2>
+                <p id="breakdown-caption">Where your tokens are going</p>
+              </div>
+              <div
+                class="small-segment"
+                role="group"
+                aria-label="Break down usage by"
+              >
+                <button type="button" data-group="project" aria-pressed="true">
+                  Projects</button
+                ><button type="button" data-group="model" aria-pressed="false">
+                  Models</button
+                ><button
+                  type="button"
+                  data-group="account"
+                  aria-pressed="false"
+                >
+                  Accounts
+                </button>
+              </div>
+            </div>
+            <div class="chart-area breakdown-chart">
+              <canvas
+                id="breakdown"
+                role="img"
+                aria-label="Token usage grouped by project, model or account"
+              ></canvas>
+              <div class="chart-empty" id="breakdown-empty" hidden>
+                <strong>No recorded usage</strong
+                ><span>Results will appear as requests finish.</span>
+              </div>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-heading">
+              <div>
+                <h2>Request activity</h2>
+                <p>Volume and errors over time</p>
+              </div>
+              <div class="chart-legend compact">
+                <span><i class="legend-blue"></i>Requests</span
+                ><span><i class="legend-error"></i>Errors</span>
+              </div>
+            </div>
+            <div class="chart-area requests-chart">
+              <canvas
+                id="activity"
+                role="img"
+                aria-label="Requests and errors over time"
+              ></canvas>
+            </div>
+            <div class="activity-footer">
+              <span>Average duration <strong id="avg-duration">—</strong></span
+              ><span>Recorded errors <strong id="error-total">—</strong></span>
+            </div>
+          </section>
+        </div>
+        <section id="ledger" class="panel ledger-panel">
+          <div class="panel-heading">
+            <div>
+              <h2>
+                Usage ledger <span id="ledger-count" class="count-tag">0</span>
+              </h2>
+              <p>Total input = uncached input + cache read + cache write.</p>
+            </div>
+            <label class="search-box"
+              ><svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5" />
+                <path d="m16 16 5 5" /></svg
+              ><input
+                id="search"
+                type="search"
+                aria-label="Search usage"
+                placeholder="Search usage…"
+            /></label>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <caption class="sr-only">
+                Usage totals for the selected period. Select a column heading to
+                sort.
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <button data-sort="project">Project</button>
+                  </th>
+                  <th scope="col"><button data-sort="model">Model</button></th>
+                  <th scope="col">
+                    <button data-sort="account">Account</button>
+                  </th>
+                  <th scope="col" class="numeric">
+                    <button data-sort="requests">Requests</button>
+                  </th>
+                  <th scope="col" class="numeric">
+                    <button data-sort="prompt_tokens">Total input</button>
+                  </th>
+                  <th scope="col" class="numeric">
+                    <button data-sort="input">Uncached input</button>
+                  </th>
+                  <th scope="col" class="numeric">
+                    <button data-sort="cache_read">Cache read</button>
+                  </th>
+                  <th scope="col" class="numeric">
+                    <button data-sort="cache_write">Cache write</button>
+                  </th>
+                  <th scope="col" class="numeric">
+                    <button data-sort="output">Output</button>
+                  </th>
+                  <th scope="col" class="numeric" aria-sort="descending">
+                    <button data-sort="total_tokens">Total tokens</button>
+                  </th>
+                  <th scope="col" class="numeric">
+                    <button data-sort="duration_ms">Avg. duration</button>
+                  </th>
+                  <th scope="col" class="numeric">
+                    <button data-sort="errors">Errors</button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="ledger-body">
+                <tr>
+                  <td colspan="12" class="table-empty">Loading usage…</td>
+                </tr>
+              </tbody>
+              <tfoot id="ledger-foot"></tfoot>
+            </table>
+          </div>
+        </section>
+        <footer class="page-footer">
+          <span id="retention-note"
+            >Recorded usage only. Subscription allowances are separate from
+            token counts.</span
+          ><span id="updated" aria-live="polite">Waiting for data</span>
+        </footer>
+      </main>
+    </div>
+    <div
+      id="announcements"
+      class="sr-only"
+      role="status"
+      aria-live="polite"
+    ></div>
+  </body>
+</html>

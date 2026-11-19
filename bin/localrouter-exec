@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Host launcher for caller-isolated Claude commands."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from localrouter.cli_bridge import exec_main
+
+sys.exit(exec_main())
