@@ -56,7 +56,7 @@ def test_numeric_error_envelope(client):
 
 def test_midstream_error_has_completion_choice(settings):
     class Broken:
-        async def run(self, *args):
+        async def run(self, *args, **kwargs):
             yield {"type": "text", "text": "some text"}
             raise GatewayError("rate_limit", "rate limit", 429)
 

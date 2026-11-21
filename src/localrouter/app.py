@@ -81,8 +81,9 @@ async def while_connected(request, awaitable):
 FALLBACK_GUIDE = """# LocalRouter
 
 An OpenRouter-compatible text chat completions API backed by local CLI subscriptions.
-Point an OpenAI/OpenRouter client at `/api/v1` on this host. Text only: no tools, images or
-structured output. No API key is needed in local mode.
+Point an OpenAI/OpenRouter client at `/api/v1` on this host. Text in and out, plus structured
+output (`response_format` json_object or json_schema, validated before it is returned). No tools or
+images. No API key is needed in local mode.
 """
 
 
@@ -109,6 +110,8 @@ def render_guide(settings):
     return text.rstrip() + "\n" + "\n".join(lines) + "\n"
 
 
+# Only what is honoured. Sampling controls are accepted but ignored, so are not listed.
+SUPPORTED_PARAMETERS = ["response_format", "structured_outputs"]
 TOKENIZERS = {"claude": "Claude", "codex": "GPT", "agy": "Other"}
 
 
@@ -177,12 +180,18 @@ def create_app(settings, token=None, adapter=None):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
-        # Pydantic's default detail includes user input; return field names only.
+        # Pydantic's default detail includes user input; return field names only. The
+        # request-level checks in schemas.py raise fixed messages, so those are passed on.
         fields = [".".join(str(x) for x in e["loc"]) for e in exc.errors()]
+        reasons = [
+            e["msg"].removeprefix("Value error, ")
+            for e in exc.errors()
+            if e["type"] == "value_error" and tuple(e["loc"]) == ("body",)
+        ]
         return JSONResponse(
             GatewayError(
                 "invalid_request",
-                "Invalid or unsupported request fields: " + ", ".join(fields),
+                "; ".join(reasons) or "Invalid or unsupported request fields: " + ", ".join(fields),
                 400,
             ).payload(),
             status_code=400,
@@ -232,8 +241,9 @@ def create_app(settings, token=None, adapter=None):
                     },
                     "per_request_limits": None,
                     "default_parameters": {},
-                    "description": "Local CLI subscription adapter (text only)",
-                    "supported_parameters": [],
+                    "description": "Local CLI subscription adapter: text, plus structured "
+                    "output via response_format (json_object, json_schema)",
+                    "supported_parameters": SUPPORTED_PARAMETERS,
                     "pricing": {"prompt": "0", "completion": "0"},
                     "architecture": {
                         "modality": "text->text",

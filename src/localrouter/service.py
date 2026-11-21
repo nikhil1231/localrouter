@@ -8,6 +8,7 @@ import uuid
 from contextlib import aclosing
 from dataclasses import dataclass, field
 
+from . import structured
 from .agy import AgyAdapter
 from .claude import ClaudeAdapter
 from .codex import CodexAdapter
@@ -46,6 +47,7 @@ class Job:
     reason: str | None = None
     project: str = "unknown"
     recorded: bool = False
+    emitted: bool = False  # text already sent to the client, so no account fallback
 
     async def next(self):
         item = await self.queue.get()
@@ -167,7 +169,9 @@ class Service:
         job.project = project or "unknown"
         allow_fallbacks = request.provider is None or request.provider.allow_fallbacks
         task = asyncio.create_task(
-            self._work(job, model, messages, previous, fingerprint, allow_fallbacks)
+            self._work(
+                job, model, messages, previous, fingerprint, allow_fallbacks, request.output_spec()
+            )
         )
         job.task = task
         self.tasks.add(task)
@@ -183,7 +187,57 @@ class Service:
         self.pending -= 1
         self.semaphore.release()
 
-    async def _work(self, job, model, messages, previous, fingerprint, allow_fallbacks=True):
+    async def _turn(self, job, model, account, messages, session, spec):
+        # A structured answer is held back until it has been validated.
+        text = ""
+        result = None
+        async with aclosing(
+            self.adapters[model.provider].run(account, model, messages, session, output=spec)
+        ) as events:
+            async for event in events:
+                if event["type"] == "text":
+                    text += event["text"]
+                    if len(text) > self.settings.max_output_chars:
+                        raise GatewayError("output_too_large", "Response exceeded the output limit")
+                    if event["text"] and not spec:
+                        job.emitted = True
+                        await job.queue.put(event)
+                elif event["type"] == "result":
+                    result = event
+                elif event["type"] == "rate_limit":
+                    self.observe_event(account.id, event["data"])
+        if not result:
+            raise GatewayError("missing_result", "Provider did not complete the turn")
+        return text, result
+
+    async def _conform(self, job, model, account, messages, spec, text, result):
+        try:
+            return structured.check(text, spec), result
+        except structured.Invalid as exc:
+            problem = exc
+        # One correction turn, replayed statelessly so the stored session stays clean.
+        retry = messages + [
+            {"role": "assistant", "content": text},
+            {"role": "user", "content": structured.repair_prompt(problem, spec)},
+        ]
+        text, second = await self._turn(job, model, account, retry, None, spec)
+        usage = {
+            k: result.get("usage", {}).get(k, 0) + second.get("usage", {}).get(k, 0)
+            for k in {*result.get("usage", {}), *second.get("usage", {})}
+        }
+        result = {**second, "session": "", "usage": usage}
+        try:
+            return structured.check(text, spec), result
+        except structured.Invalid as exc:
+            raise GatewayError(
+                "invalid_structured_output",
+                f"The model's answer did not match the requested format after a retry: {exc}",
+                502,
+            ) from None
+
+    async def _work(
+        self, job, model, messages, previous, fingerprint, allow_fallbacks=True, spec=None
+    ):
         begun = False
         started = time.monotonic()
         try:
@@ -216,29 +270,15 @@ class Service:
                         )
                         begun = True
                     self.store.touch(account.id)
-                    text = ""
-                    result = None
                     try:
-                        async with aclosing(
-                            self.adapters[model.provider].run(account, model, messages, session)
-                        ) as events:
-                            async for event in events:
-                                if event["type"] == "text":
-                                    text += event["text"]
-                                    if len(text) > self.settings.max_output_chars:
-                                        raise GatewayError(
-                                            "output_too_large", "Response exceeded the output limit"
-                                        )
-                                    if event["text"]:
-                                        await job.queue.put(event)
-                                elif event["type"] == "result":
-                                    result = event
-                                elif event["type"] == "rate_limit":
-                                    self.observe_event(account.id, event["data"])
-                        if not result:
-                            raise GatewayError(
-                                "missing_result", "Provider did not complete the turn"
+                        text, result = await self._turn(
+                            job, model, account, messages, session, spec
+                        )
+                        if spec:
+                            text, result = await self._conform(
+                                job, model, account, messages, spec, text, result
                             )
+                            await job.queue.put({"type": "text", "text": text})
                     except GatewayError as exc:
                         retryable = exc.code in (
                             "rate_limit",
@@ -247,7 +287,7 @@ class Service:
                         )
                         if retryable:
                             self.store.touch(account.id, time.time() + 60)
-                        if retryable and not text and allow_fallbacks:
+                        if retryable and not job.emitted and allow_fallbacks:
                             excluded.add(account.id)
                             pinned = None
                             continue

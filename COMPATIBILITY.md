@@ -12,6 +12,7 @@ LocalRouter exposes a compatible text Chat Completions transport, not the entire
 - Non-streaming completion fields: `id`, `object`, `created`, `model`, `provider`, `choices`, and `usage`. Choices include normalized/native finish reasons, `message`, and nullable `logprobs`.
 - SSE chunks use a stable ID and timestamp, `delta` content, final finish reason, an unconditional final usage chunk retaining `choices[0]`, and `[DONE]`.
 - Pre-stream errors have numeric HTTP status codes in `error.code`, a message, and diagnostic `error.metadata.error_type`. Mid-stream errors include the completion envelope and a choice with `finish_reason: "error"`.
+- `response_format` `json_object` and `json_schema` (with `name`, `schema`, `strict`, `description`). Answers are validated against the schema before they are returned, after one correction turn if needed; a final mismatch is HTTP 502 `invalid_structured_output`. Claude and Codex (strict-subset schemas) constrain output natively; other cases are prompted. See the README.
 - App-attribution headers such as `HTTP-Referer` and `X-Title` are accepted; they have no local effect.
 - Common unsupported generation controls are accepted and ignored by default, following OpenRouter's documented parameter policy. `provider.require_parameters: true` rejects them. `provider.allow_fallbacks: false` prevents account retry.
 
@@ -23,7 +24,7 @@ LocalRouter exposes a compatible text Chat Completions transport, not the entire
 | Text-part `cache_control` | Accepted but ignored; native CLI owns caching; also disclosed in the ignored-parameters header |
 | Tools/tool history | Nonempty tools, tool-call history, and required tool choices fail with HTTP 400; empty tools and `none`/`auto` without tools are accepted |
 | Images, audio, files, output modalities | Text only; other modalities fail with HTTP 400 |
-| JSON/JSON-schema response format | Not implemented; non-text formats fail with HTTP 400 |
+| JSON/JSON-schema response format | Supported (see above). Streamed answers arrive as one validated chunk. Invalid formats or schemas fail with HTTP 400 and the reason |
 | Assistant prefill | Not implemented; final message must be a user turn |
 | Provider preferences | `require_parameters` and `allow_fallbacks` only; other routing preferences fail explicitly |
 | Model fallback arrays, plugins, transforms | Not implemented; unsupported fields fail explicitly |

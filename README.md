@@ -1,6 +1,6 @@
 # LocalRouter
 
-A local subscription-backed chat gateway with an OpenRouter-compatible **text Chat Completions** interface and a native Claude CLI bridge. It runs authenticated Claude Code, Codex and Antigravity (`agy`) CLI sessions. The HTTP chat interface returns JSON or SSE; client tool calling, images and structured output are not implemented in that chat interface. The CLI bridge preserves Claude's native tools, MCP, permissions, schemas and sessions.
+A local subscription-backed chat gateway with an OpenRouter-compatible **text Chat Completions** interface and a native Claude CLI bridge. It runs authenticated Claude Code, Codex and Antigravity (`agy`) CLI sessions. The HTTP chat interface returns JSON or SSE and supports structured output (`response_format` `json_object` and `json_schema`); client tool calling and images are not implemented in that chat interface. The CLI bridge preserves Claude's native tools, MCP, permissions, schemas and sessions.
 
 See [COMPATIBILITY.md](COMPATIBILITY.md) for the exact supported contract and [PLAN.md](PLAN.md) for the roadmap.
 
@@ -96,7 +96,19 @@ Configured OpenRouter model IDs are `anthropic/claude-sonnet-5.5` and `anthropic
 
 Set `stream: true` for SSE. Like OpenRouter, every successful stream ends with a usage chunk containing `choices[0]`, then `data: [DONE]`. Errors use a numeric HTTP `error.code`; a mid-stream error also includes a choice with `finish_reason: "error"`.
 
-Common generation parameters such as `temperature`, `top_p`, `max_tokens`, and `stop` are accepted but **not applied**, because the CLI does not expose them. `X-LocalRouter-Ignored-Parameters` names these fields. This follows OpenRouter's default unsupported-parameter policy; set `provider.require_parameters: true` to receive an error instead. LocalRouter's own request/output limits still apply. Tool calls, images, and non-text response formats fail explicitly.
+Common generation parameters such as `temperature`, `top_p`, `max_tokens`, and `stop` are accepted but **not applied**, because the CLI does not expose them. `X-LocalRouter-Ignored-Parameters` names these fields. This follows OpenRouter's default unsupported-parameter policy; set `provider.require_parameters: true` to receive an error instead. LocalRouter's own request/output limits still apply. Tool calls and images fail explicitly.
+
+### Structured output
+
+`response_format` takes OpenAI's `{"type": "json_object"}` or `{"type": "json_schema", "json_schema": {"name", "schema", "strict", "description"}}`, so the OpenAI SDK's `client.chat.completions.parse(..., response_format=MyPydanticModel)` works unchanged. `message.content` is the answer as a JSON string. How each provider is constrained:
+
+| Provider | `json_schema` | `json_object` |
+| --- | --- | --- |
+| Claude | Native `--json-schema` (the CLI's synthetic `StructuredOutput` tool, the only tool the isolation check allows) | Asked for in the system prompt (the native tool returns `{}` for a bare object schema) |
+| Codex | Native `--output-schema` when the schema is in OpenAI's strict subset (root object; every object sets `additionalProperties: false` and requires all its properties); otherwise prompted | Prompted |
+| agy | Prompted (agy's own `--json-schema` makes Gemini reach for tools and return nothing) | Prompted |
+
+Whatever the route, the gateway validates the final answer against the schema (`jsonschema`, honouring `$schema`, default draft 2020-12) before returning it. A Markdown code fence around the JSON is tolerated. A non-conforming answer gets one correction turn, replayed statelessly; if that fails too the request returns 502 `invalid_structured_output`. `strict` is accepted and needs no special handling, since nothing unvalidated is returned. Streaming works, but the answer arrives as one chunk after validation. An invalid `response_format` returns 400 with the reason. `GET /api/v1/models` lists `response_format` and `structured_outputs` in `supported_parameters`.
 
 ## Setup on a fresh checkout
 

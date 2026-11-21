@@ -82,7 +82,7 @@ def test_partial_stream_failure_does_not_retry(settings):
     class Partial:
         calls = 0
 
-        async def run(self, *args):
+        async def run(self, *args, **kwargs):
             self.calls += 1
             yield {"type": "text", "text": "partial"}
             raise GatewayError("rate_limit", "exhausted", 503)

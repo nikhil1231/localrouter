@@ -4,7 +4,9 @@ from contextlib import aclosing
 
 from .errors import GatewayError
 from .process import json_lines
+from .structured import with_instructions
 
+STRUCTURED_TOOL = "StructuredOutput"
 BASE_SYSTEM = "You are a helpful text assistant. Answer the user's request directly."
 
 
@@ -25,7 +27,7 @@ def account_env(account):
     return env
 
 
-def command(binary, model, session, system):
+def command(binary, model, session, system, schema=None):
     args = [
         binary,
         "--safe-mode",
@@ -58,6 +60,9 @@ def command(binary, model, session, system):
     ]
     if session:
         args += ["--resume", session]
+    if schema is not None:
+        # The CLI adds one synthetic StructuredOutput tool and forces the answer through it.
+        args += ["--json-schema", json.dumps(schema, ensure_ascii=False)]
     return args
 
 
@@ -80,7 +85,7 @@ class ClaudeAdapter:
     def __init__(self, settings):
         self.settings = settings
 
-    async def run(self, account, model, messages, session):
+    async def run(self, account, model, messages, session, output=None):
         from .auth import auth_status
 
         system = (
@@ -90,7 +95,19 @@ class ClaudeAdapter:
         workdir = self.settings.state_dir / "work" / account.id
         workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
         await auth_status(self.settings.claude_binary, account, workdir)
-        args = command(self.settings.claude_binary, model.cli_model, session, system)
+        # A bare {"type": "object"} through the native tool gets an empty {}, so
+        # json_object is asked for in the system prompt instead.
+        native = output is not None and output.kind == "json_schema"
+        if output and not native:
+            system = with_instructions(system, output)
+        args = command(
+            self.settings.claude_binary,
+            model.cli_model,
+            session,
+            system,
+            output.schema if native else None,
+        )
+        allowed_tools = [STRUCTURED_TOOL] if native else []
         sent_text = ""
         result_seen = False
         native_finish = "end_turn"
@@ -109,7 +126,7 @@ class ClaudeAdapter:
                 if event.get("session_id"):
                     native_session = event["session_id"]
                 if kind == "system" and event.get("subtype") == "init":
-                    if event.get("tools") or event.get("mcp_servers"):
+                    if (event.get("tools") or []) != allowed_tools or event.get("mcp_servers"):
                         raise GatewayError(
                             "isolation_failed", "CLI unexpectedly enabled tools or MCP servers"
                         )
@@ -135,6 +152,7 @@ class ClaudeAdapter:
                     if (
                         inner.get("type") == "content_block_delta"
                         and delta.get("type") == "text_delta"
+                        and not output  # a structured answer is the final result only
                     ):
                         text = delta.get("text", "")
                         sent_text += text
@@ -155,6 +173,8 @@ class ClaudeAdapter:
                     if not native_session:
                         raise GatewayError("missing_session", "Claude did not return a session ID")
                     final = event.get("result", "")
+                    if native and "structured_output" in event:
+                        final = json.dumps(event["structured_output"], ensure_ascii=False)
                     if not sent_text:
                         yield {"type": "text", "text": final}
                     elif final != sent_text:

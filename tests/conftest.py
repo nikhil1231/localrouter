@@ -17,15 +17,21 @@ class FakeAdapter:
         self.calls = []
         self.failures = {}
         self.delay = 0
+        self.outputs = []  # the output spec each call received
+        self.replies = []  # texts to answer with, in order; then "Hello world"
 
-    async def run(self, account, model, messages, session):
+    async def run(self, account, model, messages, session, output=None):
         self.calls.append((account.id, model.id, messages, session))
+        self.outputs.append(output)
         if account.id in self.failures:
             raise self.failures[account.id]
         if self.delay:
             await asyncio.sleep(self.delay)
-        yield {"type": "text", "text": "Hello"}
-        yield {"type": "text", "text": " world"}
+        if self.replies:
+            yield {"type": "text", "text": self.replies.pop(0)}
+        else:
+            yield {"type": "text", "text": "Hello"}
+            yield {"type": "text", "text": " world"}
         yield {
             "type": "result",
             "session": session or f"session-{len(self.calls)}",

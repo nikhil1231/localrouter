@@ -3,6 +3,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from .config import StrictModel
+from .structured import parse_response_format
 
 
 class TextPart(StrictModel):
@@ -79,6 +80,9 @@ class ChatRequest(StrictModel):
     response_format: dict[str, Any] | None = None
     modalities: list[str] | None = None
 
+    def output_spec(self):
+        return parse_response_format(self.response_format)
+
     def ignored_parameters(self):
         fields = (
             "temperature",
@@ -119,8 +123,7 @@ class ChatRequest(StrictModel):
             raise ValueError("Assistant prefilling is not supported; end with a user turn")
         if self.tools or self.tool_choice not in (None, "none", "auto"):
             raise ValueError("Client tool calling is not supported by this adapter")
-        if self.response_format not in (None, {"type": "text"}):
-            raise ValueError("Structured response formats are not yet supported")
+        self.output_spec()  # raises ValueError for an unusable response_format
         if self.modalities not in (None, ["text"]):
             raise ValueError("Only text output is supported")
         if self.provider and self.provider.require_parameters and self.ignored_parameters():

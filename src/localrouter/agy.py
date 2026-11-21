@@ -7,6 +7,7 @@ from contextlib import aclosing
 from .claude import BASE_SYSTEM, make_prompt
 from .errors import GatewayError
 from .process import json_lines
+from .structured import with_instructions
 
 MAX_PROMPT_BYTES = 100_000  # the prompt travels as one argv entry (Linux caps one at 128 KiB)
 
@@ -51,11 +52,14 @@ class AgyAdapter:
     def __init__(self, settings):
         self.settings = settings
 
-    async def run(self, account, model, messages, session):
+    async def run(self, account, model, messages, session, output=None):
         system = (
             "\n\n".join(m["content"] for m in messages if m["role"] in ("system", "developer"))
             or BASE_SYSTEM
         )
+        # agy's own --json-schema is unreliable (Gemini goes looking for tools and returns
+        # nothing), so the schema is asked for in the prompt and validated by the gateway.
+        system = with_instructions(system, output)
         auth_status(account)
         workdir = self.settings.state_dir / "work" / account.id
         workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
