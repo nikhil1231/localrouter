@@ -19,6 +19,7 @@ class Start(StrictModel):
     session: uuid.UUID | None = None
     resume: uuid.UUID | None = None
     resume_account: str | None = Field(default=None, max_length=64)
+    migrate: bool = False
     excluded: list[str] = Field(default_factory=list, max_length=32)
 
 
@@ -108,9 +109,17 @@ async def start(body: Start, request: Request):
             )
     model = Model(id=model_id(service.settings, body.model), provider="claude", cli_model="unused")
     account, reason = service.router.select(model, pinned=pinned, excluded=body.excluded)
+    migrated_from = None
     if pinned and account.id != pinned:
-        raise GatewayError(
-            "session_account_unavailable", "The session's account is unavailable", 503
+        if not (body.migrate and body.resume):
+            raise GatewayError(
+                "session_account_unavailable", "The session's account is unavailable", 503
+            )
+        # The caller can copy the transcript across, so the conversation moves to a free account.
+        migrated_from = pinned
+        db.execute(
+            "INSERT INTO cli_sessions VALUES (?,?) ON CONFLICT(id) DO UPDATE SET account=excluded.account",
+            (str(body.resume), account.id),
         )
     with db:
         bind(db, body.resume, account.id)
@@ -124,6 +133,7 @@ async def start(body: Start, request: Request):
         "id": rid,
         "account": account.id,
         "reason": reason,
+        "migrated_from": migrated_from,
         "config_dir": str(account.cli_config_dir or account.config_dir),
     }
 

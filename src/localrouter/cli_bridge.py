@@ -9,6 +9,7 @@ import ctypes
 import fcntl
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -156,6 +157,18 @@ def resume_account(client, session):
     if len(matches) > 1:
         raise BridgeError("Resumed session exists in several profiles; account is ambiguous")
     return matches[0] if matches else None
+
+
+def copy_session(session, old_dir, new_dir):
+    """Copy a conversation's transcript to the account that now runs it (its old one is out)."""
+    old, new = Path(old_dir) / "projects", Path(new_dir) / "projects"
+    for transcript in old.glob(f"*/{session}.jsonl"):
+        target = new / transcript.parent.name
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(transcript, target / transcript.name)
+        extras = transcript.parent / session  # subagent transcripts and tool results
+        if extras.is_dir():
+            shutil.copytree(extras, target / session, dirs_exist_ok=True)
 
 
 def copy_credential(profile, destination, minimum_ttl):
@@ -369,8 +382,12 @@ def execute(
             "resume": resume,
             "resume_account": hint,
             "excluded": excluded,
+            "migrate": bool(resume and not credential_copy and requested in (None, "", "auto")),
         },
     )
+    if selected.get("migrated_from"):
+        old = {a["id"]: a["config_dir"] for a in client.request("/cli/accounts")["accounts"]}
+        copy_session(resume, old[selected["migrated_from"]], selected["config_dir"])
     selection_metadata({"account": selected["account"], "reason": selected["reason"]})
     started = time.monotonic()
     proc = None

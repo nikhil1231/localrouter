@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from conftest import HEADERS, TOKEN
 
-from localrouter.cli_bridge import Observer, Reporter, copy_credential
+from localrouter.cli_bridge import Observer, Reporter, copy_credential, copy_session
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
 
@@ -42,6 +42,29 @@ def test_cli_affinity_forks_and_unavailable_account(client):
     blocked = start(client, resume=session)
     assert blocked.status_code == 503
     assert blocked.json()["error"]["metadata"]["error_type"] == "session_account_unavailable"
+
+
+def test_cli_session_moves_to_a_free_account_when_asked(client):
+    session = str(uuid.uuid4())
+    assert start(client, session=session).json()["account"] == "a"
+    client.app.state.service.store.observe("a", "seven_day", 100, time.time() + 600, "test")
+    moved = start(client, resume=session, migrate=True).json()
+    assert (moved["account"], moved["migrated_from"]) == ("b", "a")
+    # the session now belongs to b: later turns stay there without migrating again
+    again = start(client, resume=session, migrate=True).json()
+    assert (again["account"], again["migrated_from"]) == ("b", None)
+
+
+def test_copy_session_brings_transcript_and_subagents(tmp_path):
+    session = str(uuid.uuid4())
+    old, new = tmp_path / "old", tmp_path / "new"
+    folder = old / "projects" / "-home-x"
+    (folder / session).mkdir(parents=True)
+    (folder / f"{session}.jsonl").write_text("{}\n")
+    (folder / session / "sub.jsonl").write_text("{}\n")
+    copy_session(session, old, new)
+    assert (new / "projects" / "-home-x" / f"{session}.jsonl").read_text() == "{}\n"
+    assert (new / "projects" / "-home-x" / session / "sub.jsonl").exists()
 
 
 def test_cli_legacy_resume_and_unknown_session(client):
