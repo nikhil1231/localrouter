@@ -79,6 +79,17 @@ class ChatRequest(StrictModel):
     tool_choice: str | dict[str, Any] | None = None
     response_format: dict[str, Any] | None = None
     modalities: list[str] | None = None
+    mode: Literal["text", "text-only", "exec"] | None = None
+    exec: bool | None = None
+    cwd: str | None = None
+    auto_fallback: bool | None = None
+    fallback_to_codex: bool | None = None
+
+    def is_exec(self) -> bool:
+        return (self.mode == "exec") or (self.exec is True)
+
+    def allows_auto_fallback(self) -> bool:
+        return bool(self.auto_fallback or self.fallback_to_codex)
 
     def output_spec(self):
         return parse_response_format(self.response_format)
@@ -126,6 +137,10 @@ class ChatRequest(StrictModel):
         self.output_spec()  # raises ValueError for an unusable response_format
         if self.modalities not in (None, ["text"]):
             raise ValueError("Only text output is supported")
+        if self.mode in ("text", "text-only") and self.exec is True:
+            raise ValueError("Conflicting parameters: mode indicates text-only but exec=True")
+        if self.mode == "exec" and self.exec is False:
+            raise ValueError("Conflicting parameters: mode='exec' but exec=False")
         if self.provider and self.provider.require_parameters and self.ignored_parameters():
             raise ValueError("CLI cannot honour requested generation parameters")
         return self

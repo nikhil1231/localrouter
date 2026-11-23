@@ -52,7 +52,7 @@ class AgyAdapter:
     def __init__(self, settings):
         self.settings = settings
 
-    async def run(self, account, model, messages, session, output=None):
+    async def run(self, account, model, messages, session, output=None, **kwargs):
         system = (
             "\n\n".join(m["content"] for m in messages if m["role"] in ("system", "developer"))
             or BASE_SYSTEM

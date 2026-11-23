@@ -28,16 +28,18 @@ def make_settings(tmp_path):
     )
 
 
-async def run(adapter, settings, account, model, monkeypatch, module, events, messages=MESSAGES):
+async def run(
+    adapter, settings, account, model, monkeypatch, module, events, messages=MESSAGES, **kwargs
+):
     seen = {}
 
-    async def source(argv, **kwargs):
-        seen.update(argv=argv, **kwargs)
+    async def source(argv, **kwargs_inner):
+        seen.update(argv=argv, **kwargs_inner)
         for event in events:
             yield event
 
     monkeypatch.setattr(module, "json_lines", source)
-    out = [e async for e in adapter.run(account, model, messages, None)]
+    out = [e async for e in adapter.run(account, model, messages, None, **kwargs)]
     return out, seen
 
 
@@ -89,6 +91,53 @@ async def test_codex_uses_last_message_and_disables_tools(tmp_path, monkeypatch,
     assert seen["env"]["CODEX_HOME"] == str(settings.accounts[0].config_dir)
     assert "OPENAI_API_KEY" not in seen["env"]
     assert "hi" in seen["stdin"] and "[System instructions]" in seen["stdin"]
+
+
+async def test_codex_exec_mode_enables_execution_and_cwd(tmp_path, monkeypatch, codex_ok):
+    settings = make_settings(tmp_path)
+    events = [
+        {"type": "thread.started", "thread_id": "t"},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": "executed"}},
+        {"type": "turn.completed", "usage": {}},
+    ]
+    custom_cwd = tmp_path / "custom_workdir"
+    custom_cwd.mkdir()
+    out, seen = await run(
+        CodexAdapter(settings),
+        settings,
+        settings.accounts[0],
+        settings.models[0],
+        monkeypatch,
+        codex,
+        events,
+        exec_mode=True,
+        cwd=str(custom_cwd),
+    )
+    assert out[0] == {"type": "text", "text": "executed"}
+    argv = seen["argv"]
+    assert "--dangerously-bypass-approvals-and-sandbox" in argv
+    assert "--sandbox" not in argv
+    assert "--disable" not in argv
+    assert "web_search=disabled" not in " ".join(argv)
+    assert seen["cwd"] == custom_cwd
+
+
+async def test_codex_exec_mode_rejects_missing_cwd(tmp_path, monkeypatch, codex_ok):
+    settings = make_settings(tmp_path)
+    with pytest.raises(GatewayError) as exc:
+        await run(
+            CodexAdapter(settings),
+            settings,
+            settings.accounts[0],
+            settings.models[0],
+            monkeypatch,
+            codex,
+            [],
+            exec_mode=True,
+            cwd=str(tmp_path / "nonexistent"),
+        )
+    assert exc.value.status == 400
+    assert exc.value.code == "invalid_cwd"
 
 
 @pytest.mark.parametrize(
@@ -260,3 +309,151 @@ def test_guide_is_served_with_live_models(client, settings, tmp_path):
 
 def test_guide_requires_auth_in_token_mode(client):
     assert client.get("/").status_code == 401
+
+
+def test_auto_fallback_from_claude_to_codex(tmp_path):
+    settings = Settings(
+        state_dir=tmp_path / "state",
+        accounts=[
+            Account(id="claude-1", provider="claude", config_dir=tmp_path / "claude-1"),
+            Account(id="claude-2", provider="claude", config_dir=tmp_path / "claude-2"),
+            Account(id="codex-1", provider="codex", config_dir=tmp_path / "codex-1"),
+        ],
+        models=[
+            Model(id="claude/sonnet", provider="claude", cli_model="sonnet"),
+            Model(id="codex/gpt-6-astra", provider="codex", cli_model="gpt-6-astra"),
+        ],
+    )
+    adapter = FakeAdapter()
+    adapter.failures["claude-1"] = GatewayError("rate_limit", "exhausted", 503)
+    adapter.failures["claude-2"] = GatewayError("rate_limit", "exhausted", 503)
+
+    with TestClient(create_app(settings, TOKEN, adapter)) as client:
+        # Without auto_fallback: fails with 503 accounts_unavailable
+        res_no_fallback = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json=payload(model="claude/sonnet", auto_fallback=False),
+        )
+        assert res_no_fallback.status_code == 503
+        assert res_no_fallback.json()["error"]["metadata"]["error_type"] == "accounts_unavailable"
+
+        # With auto_fallback=True: falls back to codex
+        res_fallback = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json=payload(model="claude/sonnet", auto_fallback=True),
+        )
+        assert res_fallback.status_code == 200
+        data = res_fallback.json()
+        assert data["model"] == "codex/gpt-6-astra"
+        assert data["provider"] == "OpenAI"
+        assert res_fallback.headers["X-Account-ID"] == "codex-1"
+        assert res_fallback.headers["X-Fallback-From"] == "claude/sonnet"
+        assert "fallback_claude_exhausted" in res_fallback.headers["X-Routing-Reason"]
+        assert res_fallback.headers["X-LocalRouter-Mode"] == "text"
+
+
+def test_auto_fallback_with_fallback_to_codex_param(tmp_path):
+    settings = Settings(
+        state_dir=tmp_path / "state",
+        accounts=[
+            Account(id="claude-1", provider="claude", config_dir=tmp_path / "claude-1"),
+            Account(id="codex-1", provider="codex", config_dir=tmp_path / "codex-1"),
+        ],
+        models=[
+            Model(id="claude/sonnet", provider="claude", cli_model="sonnet"),
+            Model(id="codex/gpt-6-astra", provider="codex", cli_model="gpt-6-astra"),
+        ],
+    )
+    adapter = FakeAdapter()
+    adapter.failures["claude-1"] = GatewayError("rate_limit", "exhausted", 503)
+
+    with TestClient(create_app(settings, TOKEN, adapter)) as client:
+        res = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json=payload(model="claude/sonnet", fallback_to_codex=True),
+        )
+        assert res.status_code == 200
+        assert res.json()["model"] == "codex/gpt-6-astra"
+        assert res.headers["X-Fallback-From"] == "claude/sonnet"
+
+
+def test_call_params_mode_and_exec(tmp_path):
+    settings = Settings(
+        state_dir=tmp_path / "state",
+        accounts=[
+            Account(id="claude-1", provider="claude", config_dir=tmp_path / "claude-1"),
+            Account(id="codex-1", provider="codex", config_dir=tmp_path / "codex-1"),
+        ],
+        models=[
+            Model(id="claude/sonnet", provider="claude", cli_model="sonnet"),
+            Model(id="codex/gpt-6-astra", provider="codex", cli_model="gpt-6-astra"),
+        ],
+    )
+    adapter = FakeAdapter()
+    with TestClient(create_app(settings, TOKEN, adapter)) as client:
+        # Default is text mode
+        r1 = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json=payload(model="codex/gpt-6-astra"),
+        )
+        assert r1.status_code == 200
+        assert r1.headers["X-LocalRouter-Mode"] == "text"
+
+        # Explicit mode="exec"
+        r2 = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json=payload(model="codex/gpt-6-astra", mode="exec"),
+        )
+        assert r2.status_code == 200
+        assert r2.headers["X-LocalRouter-Mode"] == "exec"
+        req = client.app.state.service.store.request(r2.headers["X-Request-ID"])
+        assert json.loads(req["response"])["localrouter"]["mode"] == "exec"
+
+        # Explicit exec=True
+        r3 = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json=payload(model="codex/gpt-6-astra", exec=True),
+        )
+        assert r3.status_code == 200
+        assert r3.headers["X-LocalRouter-Mode"] == "exec"
+
+        # Explicit mode="text"
+        r4 = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json=payload(model="codex/gpt-6-astra", mode="text"),
+        )
+        assert r4.status_code == 200
+        assert r4.headers["X-LocalRouter-Mode"] == "text"
+
+        # Mode="exec" on Claude fails with 400 unsupported_mode
+        r5 = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json=payload(model="claude/sonnet", mode="exec"),
+        )
+        assert r5.status_code == 400
+        assert r5.json()["error"]["metadata"]["error_type"] == "unsupported_mode"
+
+        # Non-existent cwd fails with 400 invalid_cwd
+        r6 = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json=payload(model="codex/gpt-6-astra", mode="exec", cwd="/nonexistent/dir/xyz"),
+        )
+        assert r6.status_code == 400
+        assert r6.json()["error"]["metadata"]["error_type"] == "invalid_cwd"
+
+        # Conflicting mode and exec fails validation
+        r7 = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json=payload(model="codex/gpt-6-astra", mode="text", exec=True),
+        )
+        assert r7.status_code == 400

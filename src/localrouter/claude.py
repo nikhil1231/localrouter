@@ -85,7 +85,7 @@ class ClaudeAdapter:
     def __init__(self, settings):
         self.settings = settings
 
-    async def run(self, account, model, messages, session, output=None):
+    async def run(self, account, model, messages, session, output=None, **kwargs):
         from .auth import auth_status
 
         system = (

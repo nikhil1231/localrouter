@@ -7,6 +7,7 @@ import time
 import uuid
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import structured
 from .agy import AgyAdapter
@@ -48,6 +49,8 @@ class Job:
     project: str = "unknown"
     recorded: bool = False
     emitted: bool = False  # text already sent to the client, so no account fallback
+    mode: str = "text"
+    fallback_from: str | None = None
 
     async def next(self):
         item = await self.queue.get()
@@ -84,12 +87,27 @@ class Service:
     async def start(self, request, cid=None, key=None, project=None):
         selected = (
             request.model
+            or (
+                next((m.id for m in self.settings.models if m.provider == "codex"), None)
+                if request.is_exec()
+                else None
+            )
             or self.settings.default_model
             or next((m.id for m in self.settings.models if m.provider == "claude"), None)
         )
         model = next((m for m in self.settings.models if m.id == selected), None)
         if not model:
             raise GatewayError("unknown_model", "Unknown model alias", 400)
+        if request.is_exec() and model.provider != "codex":
+            raise GatewayError(
+                "unsupported_mode", f"Exec mode is not supported for provider '{model.provider}'", 400
+            )
+        if request.is_exec() and request.cwd is not None:
+            cwd_path = Path(request.cwd).expanduser().resolve()
+            if not cwd_path.is_dir():
+                raise GatewayError(
+                    "invalid_cwd", f"Working directory does not exist: {request.cwd}", 400
+                )
         if not any(a.enabled and a.provider == model.provider for a in self.settings.accounts):
             raise GatewayError(
                 "provider_unavailable", f"No enabled account for provider {model.provider}", 503
@@ -167,10 +185,20 @@ class Service:
             raise
         job = Job(rid, cid, model.id, PROVIDER_LABELS[model.provider])
         job.project = project or "unknown"
+        job.mode = "exec" if request.is_exec() else "text"
         allow_fallbacks = request.provider is None or request.provider.allow_fallbacks
         task = asyncio.create_task(
             self._work(
-                job, model, messages, previous, fingerprint, allow_fallbacks, request.output_spec()
+                job,
+                model,
+                messages,
+                previous,
+                fingerprint,
+                allow_fallbacks,
+                request.output_spec(),
+                exec_mode=request.is_exec(),
+                cwd=request.cwd,
+                auto_fallback=request.allows_auto_fallback(),
             )
         )
         job.task = task
@@ -187,12 +215,16 @@ class Service:
         self.pending -= 1
         self.semaphore.release()
 
-    async def _turn(self, job, model, account, messages, session, spec):
+    async def _turn(
+        self, job, model, account, messages, session, spec, exec_mode=False, cwd=None
+    ):
         # A structured answer is held back until it has been validated.
         text = ""
         result = None
         async with aclosing(
-            self.adapters[model.provider].run(account, model, messages, session, output=spec)
+            self.adapters[model.provider].run(
+                account, model, messages, session, output=spec, exec_mode=exec_mode, cwd=cwd
+            )
         ) as events:
             async for event in events:
                 if event["type"] == "text":
@@ -210,7 +242,9 @@ class Service:
             raise GatewayError("missing_result", "Provider did not complete the turn")
         return text, result
 
-    async def _conform(self, job, model, account, messages, spec, text, result):
+    async def _conform(
+        self, job, model, account, messages, spec, text, result, exec_mode=False, cwd=None
+    ):
         try:
             return structured.check(text, spec), result
         except structured.Invalid as exc:
@@ -220,7 +254,9 @@ class Service:
             {"role": "assistant", "content": text},
             {"role": "user", "content": structured.repair_prompt(problem, spec)},
         ]
-        text, second = await self._turn(job, model, account, retry, None, spec)
+        text, second = await self._turn(
+            job, model, account, retry, None, spec, exec_mode=exec_mode, cwd=cwd
+        )
         usage = {
             k: result.get("usage", {}).get(k, 0) + second.get("usage", {}).get(k, 0)
             for k in {*result.get("usage", {}), *second.get("usage", {})}
@@ -236,7 +272,17 @@ class Service:
             ) from None
 
     async def _work(
-        self, job, model, messages, previous, fingerprint, allow_fallbacks=True, spec=None
+        self,
+        job,
+        model,
+        messages,
+        previous,
+        fingerprint,
+        allow_fallbacks=True,
+        spec=None,
+        exec_mode=False,
+        cwd=None,
+        auto_fallback=False,
     ):
         begun = False
         started = time.monotonic()
@@ -244,10 +290,50 @@ class Service:
             # Includes queue backpressure from a slow client, so a disconnected or
             # stalled stream cannot retain a process and slot indefinitely.
             async with asyncio.timeout(self.settings.request_timeout):
+                active_model = model
+                fallback_from = None
                 excluded = set()
-                pinned = previous["account"] if previous and previous["model"] == model.id else None
-                for _ in self.settings.accounts:
-                    account, reason = self.router.select(model, pinned, excluded)
+                pinned = (
+                    previous["account"]
+                    if previous and previous["model"] == active_model.id
+                    else None
+                )
+                max_attempts = len(self.settings.accounts) * 2 + 1
+                for _ in range(max_attempts):
+                    account = None
+                    reason = None
+                    try:
+                        account, reason = self.router.select(active_model, pinned, excluded)
+                    except GatewayError as exc:
+                        if exc.code == "accounts_unavailable":
+                            if (
+                                active_model.provider == "claude"
+                                and allow_fallbacks
+                                and auto_fallback
+                                and not job.emitted
+                                and not fallback_from
+                            ):
+                                codex_model = next(
+                                    (
+                                        m
+                                        for m in self.settings.models
+                                        if m.provider == "codex"
+                                        and any(
+                                            a.enabled and a.provider == "codex"
+                                            for a in self.settings.accounts
+                                        )
+                                    ),
+                                    None,
+                                )
+                                if codex_model:
+                                    fallback_from = active_model.id
+                                    active_model = codex_model
+                                    excluded = set()
+                                    pinned = None
+                                    job.provider = PROVIDER_LABELS[active_model.provider]
+                                    continue
+                        raise
+
                     job.account, job.reason = account.id, reason
                     session = (
                         previous["session"]
@@ -255,7 +341,7 @@ class Service:
                             previous
                             and not previous["dirty"]
                             and previous["account"] == account.id
-                            and previous["model"] == model.id
+                            and previous["model"] == active_model.id
                         )
                         else None
                     )
@@ -264,7 +350,7 @@ class Service:
                             job.id,
                             job.conversation,
                             fingerprint,
-                            model.id,
+                            active_model.id,
                             account.id,
                             messages[:-1],
                         )
@@ -272,11 +358,26 @@ class Service:
                     self.store.touch(account.id)
                     try:
                         text, result = await self._turn(
-                            job, model, account, messages, session, spec
+                            job,
+                            active_model,
+                            account,
+                            messages,
+                            session,
+                            spec,
+                            exec_mode=exec_mode,
+                            cwd=cwd,
                         )
                         if spec:
                             text, result = await self._conform(
-                                job, model, account, messages, spec, text, result
+                                job,
+                                active_model,
+                                account,
+                                messages,
+                                spec,
+                                text,
+                                result,
+                                exec_mode=exec_mode,
+                                cwd=cwd,
                             )
                             await job.queue.put({"type": "text", "text": text})
                     except GatewayError as exc:
@@ -296,11 +397,25 @@ class Service:
                     finish = {"max_tokens": "length", "refusal": "content_filter"}.get(
                         native_finish, "stop"
                     )
+                    routing_reason = reason
+                    if fallback_from:
+                        routing_reason = f"fallback_claude_exhausted_{reason}"
+                    localrouter_meta = {
+                        "conversation_id": job.conversation,
+                        "account": account.id,
+                        "routing_reason": routing_reason,
+                        "cache_creation_input_tokens": result.get("usage", {}).get(
+                            "cache_creation_input_tokens", 0
+                        ),
+                        "mode": "exec" if exec_mode else "text",
+                    }
+                    if fallback_from:
+                        localrouter_meta["fallback_from"] = fallback_from
                     response = {
                         "id": job.id,
                         "object": "chat.completion",
                         "created": job.created,
-                        "model": model.id,
+                        "model": active_model.id,
                         "provider": job.provider,
                         "choices": [
                             {
@@ -317,20 +432,18 @@ class Service:
                             }
                         ],
                         "usage": usage_for_api(result.get("usage", {})),
-                        "localrouter": {
-                            "conversation_id": job.conversation,
-                            "account": account.id,
-                            "routing_reason": reason,
-                            "cache_creation_input_tokens": result.get("usage", {}).get(
-                                "cache_creation_input_tokens", 0
-                            ),
-                        },
+                        "localrouter": localrouter_meta,
                     }
                     history = messages + [{"role": "assistant", "content": text}]
+                    job.model = active_model.id
+                    job.account = account.id
+                    job.reason = routing_reason
+                    job.mode = "exec" if exec_mode else "text"
+                    job.fallback_from = fallback_from
                     self.store.complete(
                         job.id,
                         job.conversation,
-                        model.id,
+                        active_model.id,
                         account.id,
                         result["session"],
                         history,

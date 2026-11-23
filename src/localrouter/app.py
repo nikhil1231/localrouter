@@ -370,7 +370,10 @@ def create_app(settings, token=None, adapter=None):
                 "X-Request-ID": job.id,
                 "X-Account-ID": job.account or "",
                 "X-Routing-Reason": job.reason or "",
+                "X-LocalRouter-Mode": job.mode,
             }
+            if job.fallback_from:
+                headers["X-Fallback-From"] = job.fallback_from
             ignored = body.ignored_parameters()
             if ignored:
                 headers["X-LocalRouter-Ignored-Parameters"] = ",".join(ignored)
@@ -379,6 +382,11 @@ def create_app(settings, token=None, adapter=None):
                 while event["type"] != "done":
                     event = await while_connected(request, job.next())
                 await job.close()
+                headers["X-Account-ID"] = job.account or ""
+                headers["X-Routing-Reason"] = job.reason or ""
+                headers["X-LocalRouter-Mode"] = job.mode
+                if job.fallback_from:
+                    headers["X-Fallback-From"] = job.fallback_from
                 return JSONResponse(
                     {k: v for k, v in event["response"].items() if k != "localrouter"},
                     headers=headers,

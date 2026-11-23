@@ -1,17 +1,21 @@
-"""Codex CLI adapter: ChatGPT-subscription text turns, stateless and without tools."""
+"""Codex CLI adapter: ChatGPT-subscription turns (text or exec), stateless."""
 
 import json
 import os
 import uuid
 from contextlib import aclosing
+from pathlib import Path
 
 from .claude import BASE_SYSTEM, make_prompt
 from .errors import GatewayError
 from .process import capture, json_lines
 from .structured import openai_strict, with_instructions
 
-# Switch off everything that would let the model act. The read-only sandbox and an
-# ephemeral session remain as a second layer; user config, rules and MCP are ignored.
+EXEC_BASE_SYSTEM = "You are a helpful assistant. Execute the user's request directly."
+
+# Switch off everything that would let the model act in text-only mode.
+# The read-only sandbox and an ephemeral session remain as a second layer;
+# user config, rules and MCP are ignored.
 DISABLED_FEATURES = (
     "shell_tool",
     "apps",
@@ -42,7 +46,7 @@ async def auth_status(binary, account, cwd):
     return {"method": "chatgpt"}
 
 
-def command(binary, model, schema_file=None):
+def command(binary, model, schema_file=None, exec_mode=False):
     args = [
         binary,
         "exec",
@@ -51,14 +55,17 @@ def command(binary, model, schema_file=None):
         "--ephemeral",
         "--ignore-user-config",
         "--ignore-rules",
-        "--sandbox",
-        "read-only",
     ]
-    for feature in DISABLED_FEATURES:
-        args += ["--disable", feature]
+    if exec_mode:
+        args.append("--dangerously-bypass-approvals-and-sandbox")
+    else:
+        args += ["--sandbox", "read-only"]
+        for feature in DISABLED_FEATURES:
+            args += ["--disable", feature]
+        args += ["-c", "web_search=disabled"]
     if schema_file:
         args += ["--output-schema", str(schema_file)]
-    return args + ["-c", "web_search=disabled", "-m", model, "-"]
+    return args + ["-m", model, "-"]
 
 
 def limit_code(text):
@@ -76,18 +83,37 @@ class CodexAdapter:
     def __init__(self, settings):
         self.settings = settings
 
-    async def run(self, account, model, messages, session, output=None):
+    async def run(
+        self,
+        account,
+        model,
+        messages,
+        session,
+        output=None,
+        exec_mode=False,
+        cwd=None,
+        **kwargs,
+    ):
+        default_system = EXEC_BASE_SYSTEM if exec_mode else BASE_SYSTEM
         system = (
             "\n\n".join(m["content"] for m in messages if m["role"] in ("system", "developer"))
-            or BASE_SYSTEM
+            or default_system
         )
         workdir = self.settings.state_dir / "work" / account.id
         workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
         await auth_status(self.settings.codex_binary, account, workdir)
+        if exec_mode and cwd is not None:
+            run_dir = Path(cwd).expanduser().resolve()
+            if not run_dir.is_dir():
+                raise GatewayError("invalid_cwd", f"Working directory does not exist: {cwd}", 400)
+        else:
+            run_dir = workdir
         native = output is not None and openai_strict(output.schema)
         if native:
             try:
-                answer, usage = await self._turn(account, model, messages, system, workdir, output)
+                answer, usage = await self._turn(
+                    account, model, messages, system, workdir, run_dir, output, exec_mode=exec_mode
+                )
             except GatewayError as exc:
                 # OpenAI rejects some keywords even inside the strict subset; prompt instead.
                 if exc.code != "schema_unsupported":
@@ -95,11 +121,15 @@ class CodexAdapter:
                 native = False
         if not native:
             system = with_instructions(system, output)
-            answer, usage = await self._turn(account, model, messages, system, workdir, None)
+            answer, usage = await self._turn(
+                account, model, messages, system, workdir, run_dir, None, exec_mode=exec_mode
+            )
         yield {"type": "text", "text": answer}
         yield {"type": "result", "session": "", "usage": usage, "native_finish_reason": "end_turn"}
 
-    async def _turn(self, account, model, messages, system, workdir, output):
+    async def _turn(
+        self, account, model, messages, system, workdir, run_dir, output, exec_mode=False
+    ):
         # Codex has no system-prompt flag, and sessions are ephemeral: every turn
         # replays the visible transcript (see make_prompt).
         prompt = f"[System instructions]\n{system}\n[End system instructions]\n\n" + make_prompt(
@@ -110,21 +140,28 @@ class CodexAdapter:
             schema_file = workdir / f"schema-{uuid.uuid4().hex}.json"
             schema_file.write_text(json.dumps(output.schema))
         try:
-            return await self._exec(account, model, prompt, workdir, schema_file)
+            return await self._exec(
+                account, model, prompt, run_dir, schema_file, exec_mode=exec_mode
+            )
         finally:
             if schema_file:
                 schema_file.unlink(missing_ok=True)
 
-    async def _exec(self, account, model, prompt, workdir, schema_file):
+    async def _exec(self, account, model, prompt, run_dir, schema_file, exec_mode=False):
         answer = None
         usage = {}
         failure = None
         done = False
         async with aclosing(
             json_lines(
-                command(self.settings.codex_binary, model.cli_model, schema_file),
+                command(
+                    self.settings.codex_binary,
+                    model.cli_model,
+                    schema_file,
+                    exec_mode=exec_mode,
+                ),
                 env=account_env(account),
-                cwd=workdir,
+                cwd=run_dir,
                 stdin=prompt,
                 timeout=self.settings.request_timeout,
             )
@@ -156,5 +193,8 @@ class CodexAdapter:
         if not done:
             raise GatewayError("missing_result", "CLI exited without a completed turn")
         if not answer:
-            raise GatewayError("provider_error", "Codex produced no text")
+            if exec_mode and done:
+                answer = "Completed."
+            else:
+                raise GatewayError("provider_error", "Codex produced no text")
         return answer, usage

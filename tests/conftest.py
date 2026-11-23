@@ -20,7 +20,7 @@ class FakeAdapter:
         self.outputs = []  # the output spec each call received
         self.replies = []  # texts to answer with, in order; then "Hello world"
 
-    async def run(self, account, model, messages, session, output=None):
+    async def run(self, account, model, messages, session, output=None, **kwargs):
         self.calls.append((account.id, model.id, messages, session))
         self.outputs.append(output)
         if account.id in self.failures:
