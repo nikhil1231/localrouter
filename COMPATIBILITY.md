@@ -13,6 +13,8 @@ LocalRouter exposes a compatible text Chat Completions transport, not the entire
 - SSE chunks use a stable ID and timestamp, `delta` content, final finish reason, an unconditional final usage chunk retaining `choices[0]`, and `[DONE]`.
 - Pre-stream errors have numeric HTTP status codes in `error.code`, a message, and diagnostic `error.metadata.error_type`. Mid-stream errors include the completion envelope and a choice with `finish_reason: "error"`.
 - `response_format` `json_object` and `json_schema` (with `name`, `schema`, `strict`, `description`). Answers are validated against the schema before they are returned, after one correction turn if needed; a final mismatch is HTTP 502 `invalid_structured_output`. Claude and Codex (strict-subset schemas) constrain output natively; other cases are prompted. See the README.
+- Reasoning effort via `reasoning.effort` or `reasoning_effort` on Claude and Codex models (`low`, `medium`, `high`, `xhigh`, `max`; `none`/`minimal` run as `low`).
+- Web search via `plugins: [{"id": "web"}]` or the `:online` model suffix on Claude and Codex models. The answer cites sources inline; `annotations` are not produced and plugin options are not applied.
 - App-attribution headers such as `HTTP-Referer` and `X-Title` are accepted; they have no local effect.
 - Common unsupported generation controls are accepted and ignored by default, following OpenRouter's documented parameter policy. `provider.require_parameters: true` rejects them. `provider.allow_fallbacks: false` prevents account retry.
 
@@ -20,16 +22,17 @@ LocalRouter exposes a compatible text Chat Completions transport, not the entire
 
 | Feature | Behaviour |
 | --- | --- |
-| Sampling, output-token controls, stop strings, seed, logprobs, reasoning settings | Accepted but not applied; listed in `X-LocalRouter-Ignored-Parameters`; rejected with `require_parameters: true` |
+| Sampling, output-token controls, stop strings, seed, logprobs, reasoning token budgets, effort on agy | Accepted but not applied; listed in `X-LocalRouter-Ignored-Parameters`; rejected with `require_parameters: true` |
 | Text-part `cache_control` | Accepted but ignored; native CLI owns caching; also disclosed in the ignored-parameters header |
 | Tools/tool history | Nonempty tools, tool-call history, and required tool choices fail with HTTP 400; empty tools and `none`/`auto` without tools are accepted |
 | Images, audio, files, output modalities | Text only; other modalities fail with HTTP 400 |
 | JSON/JSON-schema response format | Supported (see above). Streamed answers arrive as one validated chunk. Invalid formats or schemas fail with HTTP 400 and the reason |
 | Assistant prefill | Not implemented; final message must be a user turn |
 | Provider preferences | `require_parameters` and `allow_fallbacks` only; other routing preferences fail explicitly |
-| Model fallback arrays, plugins, transforms | Not implemented; unsupported fields fail explicitly |
+| Web search on agy or in exec mode | HTTP 400 |
+| Model fallback arrays, plugins other than `web`, transforms | Not implemented; unsupported fields fail explicitly |
 | Responses API and other OpenRouter endpoints | Not implemented; return an error, never a fake completion |
-| Codex and agy | Text only. Stateless: each turn replays the transcript. The final text arrives as one SSE chunk; no quota observations |
+| Codex and agy | Text only (plus web search on Codex). Stateless: each turn replays the transcript. The final text arrives as one SSE chunk; no quota observations |
 | Pricing metadata | Local per-request prompt/completion price is zero; this does not describe the subscription fee or upstream paid-overage settings |
 
 `max_tokens` does not truncate output and `stop` does not terminate generation. A caller that depends on those behaviours must use `provider.require_parameters: true`, which returns an explicit unsupported-parameter error. This is wire compatibility, not a promise of identical output or controllability between a CLI and a model API.

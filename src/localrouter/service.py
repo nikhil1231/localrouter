@@ -15,6 +15,7 @@ from .claude import ClaudeAdapter
 from .codex import CodexAdapter
 from .errors import GatewayError
 from .routing import Router
+from .schemas import WEB_PROVIDERS
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ class Job:
     emitted: bool = False  # text already sent to the client, so no account fallback
     mode: str = "text"
     fallback_from: str | None = None
+    ignored: list = field(default_factory=list)  # request parameters the CLI did not apply
 
     async def next(self):
         item = await self.queue.get()
@@ -86,7 +88,7 @@ class Service:
 
     async def start(self, request, cid=None, key=None, project=None):
         selected = (
-            request.model
+            request.base_model()
             or (
                 next((m.id for m in self.settings.models if m.provider == "codex"), None)
                 if request.is_exec()
@@ -101,6 +103,19 @@ class Service:
         if request.is_exec() and model.provider != "codex":
             raise GatewayError(
                 "unsupported_mode", f"Exec mode is not supported for provider '{model.provider}'", 400
+            )
+        if request.web_search() and model.provider not in WEB_PROVIDERS:
+            raise GatewayError(
+                "unsupported_parameter",
+                f"Web search is not supported for provider '{model.provider}'",
+                400,
+            )
+        ignored = request.ignored_parameters(model.provider)
+        if ignored and request.provider and request.provider.require_parameters:
+            raise GatewayError(
+                "unsupported_parameter",
+                f"CLI cannot honour requested parameters: {', '.join(ignored)}",
+                400,
             )
         if request.is_exec() and request.cwd is not None:
             cwd_path = Path(request.cwd).expanduser().resolve()
@@ -154,6 +169,7 @@ class Service:
             job.created = result["created"]
             job.account = result["localrouter"]["account"]
             job.reason = "idempotent_replay"
+            job.ignored = ignored
             job.queue.put_nowait(
                 {"type": "text", "text": result["choices"][0]["message"]["content"]}
             )
@@ -186,6 +202,7 @@ class Service:
         job = Job(rid, cid, model.id, PROVIDER_LABELS[model.provider])
         job.project = project or "unknown"
         job.mode = "exec" if request.is_exec() else "text"
+        job.ignored = ignored
         allow_fallbacks = request.provider is None or request.provider.allow_fallbacks
         task = asyncio.create_task(
             self._work(
@@ -196,8 +213,12 @@ class Service:
                 fingerprint,
                 allow_fallbacks,
                 request.output_spec(),
-                exec_mode=request.is_exec(),
-                cwd=request.cwd,
+                options={
+                    "exec_mode": request.is_exec(),
+                    "cwd": request.cwd,
+                    "effort": request.effort(),
+                    "web": request.web_search(),
+                },
                 auto_fallback=request.allows_auto_fallback(),
             )
         )
@@ -215,15 +236,13 @@ class Service:
         self.pending -= 1
         self.semaphore.release()
 
-    async def _turn(
-        self, job, model, account, messages, session, spec, exec_mode=False, cwd=None
-    ):
+    async def _turn(self, job, model, account, messages, session, spec, options):
         # A structured answer is held back until it has been validated.
         text = ""
         result = None
         async with aclosing(
             self.adapters[model.provider].run(
-                account, model, messages, session, output=spec, exec_mode=exec_mode, cwd=cwd
+                account, model, messages, session, output=spec, **options
             )
         ) as events:
             async for event in events:
@@ -242,9 +261,7 @@ class Service:
             raise GatewayError("missing_result", "Provider did not complete the turn")
         return text, result
 
-    async def _conform(
-        self, job, model, account, messages, spec, text, result, exec_mode=False, cwd=None
-    ):
+    async def _conform(self, job, model, account, messages, spec, text, result, options):
         try:
             return structured.check(text, spec), result
         except structured.Invalid as exc:
@@ -254,9 +271,7 @@ class Service:
             {"role": "assistant", "content": text},
             {"role": "user", "content": structured.repair_prompt(problem, spec)},
         ]
-        text, second = await self._turn(
-            job, model, account, retry, None, spec, exec_mode=exec_mode, cwd=cwd
-        )
+        text, second = await self._turn(job, model, account, retry, None, spec, options)
         usage = {
             k: result.get("usage", {}).get(k, 0) + second.get("usage", {}).get(k, 0)
             for k in {*result.get("usage", {}), *second.get("usage", {})}
@@ -280,10 +295,11 @@ class Service:
         fingerprint,
         allow_fallbacks=True,
         spec=None,
-        exec_mode=False,
-        cwd=None,
+        options=None,
         auto_fallback=False,
     ):
+        options = {"exec_mode": False, "cwd": None, **(options or {})}
+        exec_mode = options["exec_mode"]
         begun = False
         started = time.monotonic()
         try:
@@ -364,8 +380,7 @@ class Service:
                             messages,
                             session,
                             spec,
-                            exec_mode=exec_mode,
-                            cwd=cwd,
+                            options,
                         )
                         if spec:
                             text, result = await self._conform(
@@ -376,8 +391,7 @@ class Service:
                                 spec,
                                 text,
                                 result,
-                                exec_mode=exec_mode,
-                                cwd=cwd,
+                                options,
                             )
                             await job.queue.put({"type": "text", "text": text})
                     except GatewayError as exc:

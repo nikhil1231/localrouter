@@ -5,6 +5,15 @@ from pydantic import Field, model_validator
 from .config import StrictModel
 from .structured import parse_response_format
 
+# OpenRouter's effort scale plus Claude's "max". The CLIs' floor is "low", so
+# "none" and "minimal" run as "low".
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+EFFORT_FLOOR = {"none": "low", "minimal": "low"}
+# Providers whose CLI takes an effort level and can search the web.
+EFFORT_PROVIDERS = ("claude", "codex")
+WEB_PROVIDERS = ("claude", "codex")
+ONLINE_SUFFIX = ":online"
+
 
 class TextPart(StrictModel):
     type: Literal["text"]
@@ -84,6 +93,23 @@ class ChatRequest(StrictModel):
     cwd: str | None = None
     auto_fallback: bool | None = None
     fallback_to_codex: bool | None = None
+    plugins: list[dict[str, Any]] | None = None
+
+    def base_model(self) -> str | None:
+        """The model ID without OpenRouter's ":online" web-search suffix."""
+        if self.model and self.model.endswith(ONLINE_SUFFIX):
+            return self.model[: -len(ONLINE_SUFFIX)]
+        return self.model
+
+    def web_search(self) -> bool:
+        return bool(self.model and self.model.endswith(ONLINE_SUFFIX)) or any(
+            p.get("id") == "web" and p.get("enabled", True) is not False for p in self.plugins or []
+        )
+
+    def effort(self) -> str | None:
+        """The effort level the CLI runs at, or None for its default."""
+        value = (self.reasoning or {}).get("effort") or self.reasoning_effort
+        return EFFORT_FLOOR.get(value, value)
 
     def is_exec(self) -> bool:
         return (self.mode == "exec") or (self.exec is True)
@@ -94,7 +120,7 @@ class ChatRequest(StrictModel):
     def output_spec(self):
         return parse_response_format(self.response_format)
 
-    def ignored_parameters(self):
+    def ignored_parameters(self, provider=None):
         fields = (
             "temperature",
             "top_p",
@@ -111,10 +137,17 @@ class ChatRequest(StrictModel):
             "logit_bias",
             "logprobs",
             "top_logprobs",
-            "reasoning",
-            "reasoning_effort",
         )
         ignored = [name for name in fields if getattr(self, name) is not None]
+        # Effort is applied where the CLI takes it (provider None: not yet known).
+        effort_applies = provider is None or provider in EFFORT_PROVIDERS
+        if self.reasoning_effort is not None and not effort_applies:
+            ignored.append("reasoning_effort")
+        if self.reasoning is not None and (
+            not effort_applies or set(self.reasoning) - {"effort", "exclude"}
+        ):
+            # Token budgets and switching reasoning off have no CLI equivalent.
+            ignored.append("reasoning")
         if any(
             isinstance(m.content, list) and any(p.cache_control is not None for p in m.content)
             for m in self.messages or []
@@ -135,6 +168,22 @@ class ChatRequest(StrictModel):
         if self.tools or self.tool_choice not in (None, "none", "auto"):
             raise ValueError("Client tool calling is not supported by this adapter")
         self.output_spec()  # raises ValueError for an unusable response_format
+        reasoning = self.reasoning or {}
+        for value in (reasoning.get("effort"), self.reasoning_effort):
+            if value is not None and value not in EFFORTS:
+                raise ValueError(f"Effort must be one of: {', '.join(EFFORTS)}")
+        if (
+            reasoning.get("effort") is not None
+            and self.reasoning_effort is not None
+            and reasoning["effort"] != self.reasoning_effort
+        ):
+            raise ValueError("Conflicting parameters: reasoning.effort and reasoning_effort differ")
+        for plugin in self.plugins or []:
+            if plugin.get("id") != "web":
+                raise ValueError("Only the 'web' plugin is supported")
+        if self.web_search() and self.is_exec():
+            # Exec mode is a full shell agent; web search is offered only to text turns.
+            raise ValueError("Web search is not available in exec mode")
         if self.modalities not in (None, ["text"]):
             raise ValueError("Only text output is supported")
         if self.mode in ("text", "text-only") and self.exec is True:

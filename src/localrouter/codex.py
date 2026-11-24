@@ -6,7 +6,7 @@ import uuid
 from contextlib import aclosing
 from pathlib import Path
 
-from .claude import BASE_SYSTEM, make_prompt
+from .claude import BASE_SYSTEM, WEB_INSTRUCTIONS, make_prompt
 from .errors import GatewayError
 from .process import capture, json_lines
 from .structured import openai_strict, with_instructions
@@ -46,7 +46,7 @@ async def auth_status(binary, account, cwd):
     return {"method": "chatgpt"}
 
 
-def command(binary, model, schema_file=None, exec_mode=False):
+def command(binary, model, schema_file=None, exec_mode=False, effort=None, web=False):
     args = [
         binary,
         "exec",
@@ -62,7 +62,10 @@ def command(binary, model, schema_file=None, exec_mode=False):
         args += ["--sandbox", "read-only"]
         for feature in DISABLED_FEATURES:
             args += ["--disable", feature]
-        args += ["-c", "web_search=disabled"]
+        # Search runs on OpenAI's servers; the shell and every other tool stay off.
+        args += ["-c", "web_search=live" if web else "web_search=disabled"]
+    if effort:
+        args += ["-c", f"model_reasoning_effort={effort}"]
     if schema_file:
         args += ["--output-schema", str(schema_file)]
     return args + ["-m", model, "-"]
@@ -70,6 +73,8 @@ def command(binary, model, schema_file=None, exec_mode=False):
 
 def limit_code(text):
     text = text.lower()
+    if "reasoning.effort" in text:
+        return "effort_unsupported"
     if "invalid_json_schema" in text or "invalid schema for response_format" in text:
         return "schema_unsupported"
     if "usage limit" in text or "rate limit" in text or "quota" in text:
@@ -92,13 +97,18 @@ class CodexAdapter:
         output=None,
         exec_mode=False,
         cwd=None,
+        effort=None,
+        web=False,
         **kwargs,
     ):
+        flags = {"exec_mode": exec_mode, "effort": effort, "web": web}
         default_system = EXEC_BASE_SYSTEM if exec_mode else BASE_SYSTEM
         system = (
             "\n\n".join(m["content"] for m in messages if m["role"] in ("system", "developer"))
             or default_system
         )
+        if web:
+            system = f"{system}\n\n{WEB_INSTRUCTIONS}"
         workdir = self.settings.state_dir / "work" / account.id
         workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
         await auth_status(self.settings.codex_binary, account, workdir)
@@ -112,7 +122,7 @@ class CodexAdapter:
         if native:
             try:
                 answer, usage = await self._turn(
-                    account, model, messages, system, workdir, run_dir, output, exec_mode=exec_mode
+                    account, model, messages, system, workdir, run_dir, output, flags
                 )
             except GatewayError as exc:
                 # OpenAI rejects some keywords even inside the strict subset; prompt instead.
@@ -122,14 +132,12 @@ class CodexAdapter:
         if not native:
             system = with_instructions(system, output)
             answer, usage = await self._turn(
-                account, model, messages, system, workdir, run_dir, None, exec_mode=exec_mode
+                account, model, messages, system, workdir, run_dir, None, flags
             )
         yield {"type": "text", "text": answer}
         yield {"type": "result", "session": "", "usage": usage, "native_finish_reason": "end_turn"}
 
-    async def _turn(
-        self, account, model, messages, system, workdir, run_dir, output, exec_mode=False
-    ):
+    async def _turn(self, account, model, messages, system, workdir, run_dir, output, flags):
         # Codex has no system-prompt flag, and sessions are ephemeral: every turn
         # replays the visible transcript (see make_prompt).
         prompt = f"[System instructions]\n{system}\n[End system instructions]\n\n" + make_prompt(
@@ -140,14 +148,14 @@ class CodexAdapter:
             schema_file = workdir / f"schema-{uuid.uuid4().hex}.json"
             schema_file.write_text(json.dumps(output.schema))
         try:
-            return await self._exec(
-                account, model, prompt, run_dir, schema_file, exec_mode=exec_mode
-            )
+            return await self._exec(account, model, prompt, run_dir, schema_file, **flags)
         finally:
             if schema_file:
                 schema_file.unlink(missing_ok=True)
 
-    async def _exec(self, account, model, prompt, run_dir, schema_file, exec_mode=False):
+    async def _exec(
+        self, account, model, prompt, run_dir, schema_file, exec_mode=False, effort=None, web=False
+    ):
         answer = None
         usage = {}
         failure = None
@@ -159,6 +167,8 @@ class CodexAdapter:
                     model.cli_model,
                     schema_file,
                     exec_mode=exec_mode,
+                    effort=effort,
+                    web=web,
                 ),
                 env=account_env(account),
                 cwd=run_dir,
@@ -188,6 +198,8 @@ class CodexAdapter:
                     break
         if failure == "schema_unsupported":
             raise GatewayError(failure, "OpenAI rejected the output schema", 400)
+        if failure == "effort_unsupported":
+            raise GatewayError(failure, f"Model {model.cli_model} does not take this effort", 400)
         if failure and not done:
             raise GatewayError(failure, f"Codex reported {failure}", 503)
         if not done:

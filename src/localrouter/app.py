@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException
 from .access import LocalAccess
 from .cli_routes import router as cli_router
 from .errors import GatewayError
-from .schemas import ChatRequest, QuotaObservation
+from .schemas import EFFORT_PROVIDERS, WEB_PROVIDERS, ChatRequest, QuotaObservation
 from .service import Job, Service
 from .store import Store
 from .telemetry import DIMENSIONS, ProjectResolver, table
@@ -112,6 +112,25 @@ def render_guide(settings):
 
 # Only what is honoured. Sampling controls are accepted but ignored, so are not listed.
 SUPPORTED_PARAMETERS = ["response_format", "structured_outputs"]
+
+
+def supported_parameters(provider):
+    extra = ["reasoning", "reasoning_effort"] if provider in EFFORT_PROVIDERS else []
+    return SUPPORTED_PARAMETERS + extra
+
+
+def model_description(provider):
+    text = (
+        "Local CLI subscription adapter: text, plus structured output via "
+        "response_format (json_object, json_schema)"
+    )
+    if provider in EFFORT_PROVIDERS:
+        text += "; reasoning effort"
+    if provider in WEB_PROVIDERS:
+        text += "; web search via plugins [{id: web}] or the :online suffix"
+    return text
+
+
 TOKENIZERS = {"claude": "Claude", "codex": "GPT", "agy": "Other"}
 
 
@@ -241,9 +260,8 @@ def create_app(settings, token=None, adapter=None):
                     },
                     "per_request_limits": None,
                     "default_parameters": {},
-                    "description": "Local CLI subscription adapter: text, plus structured "
-                    "output via response_format (json_object, json_schema)",
-                    "supported_parameters": SUPPORTED_PARAMETERS,
+                    "description": model_description(m.provider),
+                    "supported_parameters": supported_parameters(m.provider),
                     "pricing": {"prompt": "0", "completion": "0"},
                     "architecture": {
                         "modality": "text->text",
@@ -374,9 +392,8 @@ def create_app(settings, token=None, adapter=None):
             }
             if job.fallback_from:
                 headers["X-Fallback-From"] = job.fallback_from
-            ignored = body.ignored_parameters()
-            if ignored:
-                headers["X-LocalRouter-Ignored-Parameters"] = ",".join(ignored)
+            if job.ignored:
+                headers["X-LocalRouter-Ignored-Parameters"] = ",".join(job.ignored)
             if not body.stream:
                 event = first
                 while event["type"] != "done":

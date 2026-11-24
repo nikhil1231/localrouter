@@ -76,7 +76,7 @@ The application checks the actual TCP peer address against `trusted_networks` an
 
 The model ID fixes the provider; requests never fall back to another provider. Claude is the only provider with live quota observations and streaming deltas. Codex and agy deliver the final text as a single chunk, take no resumed session (each turn replays the visible transcript) and report usage without quota. The deployed Claude account IDs were swapped deliberately; the sample configuration still starts with one account enabled.
 
-Containment: Claude runs with tools and MCP off. Codex runs ephemeral, read-only, ignoring user config, with the shell and other tool features switched off. **agy's file-reading and web tools cannot be disabled** (headless mode only auto-denies commands), so an agy prompt can read anything the container can see: its HOME (including its OAuth token), `/data`, and the mounted Claude and Codex account directories. The container is read-only, drops all capabilities and has no secrets other than those accounts.
+Containment: Claude runs with tools and MCP off, except `WebSearch` when a request asks for web search. Codex runs ephemeral, read-only, ignoring user config, with the shell and other tool features switched off; its server-side web search is switched on only for a web-search request. **agy's file-reading and web tools cannot be disabled** (headless mode only auto-denies commands), so an agy prompt can read anything the container can see: its HOME (including its OAuth token), `/data`, and the mounted Claude and Codex account directories. The container is read-only, drops all capabilities and has no secrets other than those accounts.
 
 The agy binary is the host's, mounted read-only through `~/.local/bin`. Restart the stack after `agy update`. Claude Code and Codex are pinned in the Dockerfile.
 
@@ -98,6 +98,19 @@ Set `stream: true` for SSE. Like OpenRouter, every successful stream ends with a
 
 Common generation parameters such as `temperature`, `top_p`, `max_tokens`, and `stop` are accepted but **not applied**, because the CLI does not expose them. `X-LocalRouter-Ignored-Parameters` names these fields. This follows OpenRouter's default unsupported-parameter policy; set `provider.require_parameters: true` to receive an error instead. LocalRouter's own request/output limits still apply. Tool calls and images fail explicitly.
 
+### Reasoning effort
+
+`reasoning: {"effort": ...}` (OpenRouter) or `reasoning_effort` (OpenAI) sets how hard Claude and Codex think. Values are `low`, `medium`, `high`, `xhigh` and `max`; `none` and `minimal` run as `low`, the floor of both CLIs. Claude gets `--effort`, Codex `-c model_reasoning_effort=...`. If both fields are sent they must agree. A Codex model that rejects a level returns 400 `effort_unsupported`. agy has no effort setting (its model IDs carry it, such as `gemini-3.8-flash-high`), so there the field is ignored and listed in `X-LocalRouter-Ignored-Parameters`. `reasoning.max_tokens` and `reasoning.enabled` have no CLI equivalent and are ignored the same way. Omitting effort leaves each CLI on its default. Changing effort between turns of one Claude conversation may cost some prompt-cache hits.
+
+### Web search
+
+Send `plugins: [{"id": "web"}]` or append `:online` to the model ID, as on OpenRouter. Other plugin options (`max_results`, `engine`, `search_prompt`) are accepted and have no effect. Supported on Claude and Codex; agy returns 400, and so does a web search in exec mode.
+
+- Claude gets only its `WebSearch` tool, which runs on Anthropic's servers. `WebFetch` stays off because it downloads pages from this machine, so a prompt-injected page could aim it at internal services. Everything else (Bash, files, MCP) stays off and the isolation check still fails a run that reports any other tool.
+- Codex gets `web_search=live` (OpenAI's servers). The shell and other tools stay off, and the sandbox stays read-only.
+- Only the final answer reaches the client. Claude's "let me look that up" narration before a search is held back, so with web search Claude's answer arrives as one chunk at the end rather than as token deltas. Sources are cited inline in the text; OpenRouter's `annotations` (`url_citation`) are not produced.
+- Searches make requests slower and use more of the subscription quota. Search results are untrusted text in the model's context; with no tool able to act on them, the effect is limited to the answer itself.
+
 ### Structured output
 
 `response_format` takes OpenAI's `{"type": "json_object"}` or `{"type": "json_schema", "json_schema": {"name", "schema", "strict", "description"}}`, so the OpenAI SDK's `client.chat.completions.parse(..., response_format=MyPydanticModel)` works unchanged. `message.content` is the answer as a JSON string. How each provider is constrained:
@@ -108,7 +121,7 @@ Common generation parameters such as `temperature`, `top_p`, `max_tokens`, and `
 | Codex | Native `--output-schema` when the schema is in OpenAI's strict subset (root object; every object sets `additionalProperties: false` and requires all its properties); otherwise prompted | Prompted |
 | agy | Prompted (agy's own `--json-schema` makes Gemini reach for tools and return nothing) | Prompted |
 
-Whatever the route, the gateway validates the final answer against the schema (`jsonschema`, honouring `$schema`, default draft 2020-12) before returning it. A Markdown code fence around the JSON is tolerated. A non-conforming answer gets one correction turn, replayed statelessly; if that fails too the request returns 502 `invalid_structured_output`. `strict` is accepted and needs no special handling, since nothing unvalidated is returned. Streaming works, but the answer arrives as one chunk after validation. An invalid `response_format` returns 400 with the reason. `GET /api/v1/models` lists `response_format` and `structured_outputs` in `supported_parameters`.
+Whatever the route, the gateway validates the final answer against the schema (`jsonschema`, honouring `$schema`, default draft 2020-12) before returning it. A Markdown code fence around the JSON is tolerated. A non-conforming answer gets one correction turn, replayed statelessly; if that fails too the request returns 502 `invalid_structured_output`. `strict` is accepted and needs no special handling, since nothing unvalidated is returned. Streaming works, but the answer arrives as one chunk after validation. An invalid `response_format` returns 400 with the reason. `GET /api/v1/models` lists `response_format` and `structured_outputs` in `supported_parameters`, plus `reasoning` and `reasoning_effort` for Claude and Codex models.
 
 ## Setup on a fresh checkout
 

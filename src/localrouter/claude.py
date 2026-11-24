@@ -7,6 +7,15 @@ from .process import json_lines
 from .structured import with_instructions
 
 STRUCTURED_TOOL = "StructuredOutput"
+# Search runs on Anthropic's servers. WebFetch is left out: it downloads pages from
+# this machine, so an injected page could steer it at internal services.
+WEB_TOOLS = ["WebSearch"]
+# Claude Code's search results end with a reminder to cite sources. Asking for that
+# up front stops the model treating the reminder as an injected instruction and
+# saying so in its answer. Codex gets the same line, for consistent answers.
+WEB_INSTRUCTIONS = (
+    "You can search the web. Cite the sources you rely on as Markdown links in your answer."
+)
 BASE_SYSTEM = "You are a helpful text assistant. Answer the user's request directly."
 
 
@@ -27,7 +36,7 @@ def account_env(account):
     return env
 
 
-def command(binary, model, session, system, schema=None):
+def command(binary, model, session, system, schema=None, effort=None, web=False):
     args = [
         binary,
         "--safe-mode",
@@ -38,7 +47,7 @@ def command(binary, model, session, system, schema=None):
         "--verbose",
         "--include-partial-messages",
         "--tools",
-        "",
+        ",".join(WEB_TOOLS) if web else "",
         "--disallowedTools",
         "mcp__*",
         "--strict-mcp-config",
@@ -58,6 +67,11 @@ def command(binary, model, session, system, schema=None):
         "--system-prompt-snapshot",
         "on",
     ]
+    if web:
+        # dontAsk denies every tool that is not pre-approved.
+        args += ["--allowedTools", ",".join(WEB_TOOLS)]
+    if effort:
+        args += ["--effort", effort]
     if session:
         args += ["--resume", session]
     if schema is not None:
@@ -85,7 +99,9 @@ class ClaudeAdapter:
     def __init__(self, settings):
         self.settings = settings
 
-    async def run(self, account, model, messages, session, output=None, **kwargs):
+    async def run(
+        self, account, model, messages, session, output=None, effort=None, web=False, **kwargs
+    ):
         from .auth import auth_status
 
         system = (
@@ -100,15 +116,23 @@ class ClaudeAdapter:
         native = output is not None and output.kind == "json_schema"
         if output and not native:
             system = with_instructions(system, output)
+        if web:
+            system = f"{system}\n\n{WEB_INSTRUCTIONS}"
         args = command(
             self.settings.claude_binary,
             model.cli_model,
             session,
             system,
             output.schema if native else None,
+            effort=effort,
+            web=web,
         )
-        allowed_tools = [STRUCTURED_TOOL] if native else []
+        allowed_tools = sorted(([STRUCTURED_TOOL] if native else []) + (WEB_TOOLS if web else []))
         sent_text = ""
+        # With web search the answer can span several messages ("Let me look that up",
+        # search, answer), but the result holds only the last one. Each message is held
+        # back and sent only if it ends the turn, so narration never reaches the client.
+        held = ""
         result_seen = False
         native_finish = "end_turn"
         native_session = session
@@ -126,7 +150,9 @@ class ClaudeAdapter:
                 if event.get("session_id"):
                     native_session = event["session_id"]
                 if kind == "system" and event.get("subtype") == "init":
-                    if (event.get("tools") or []) != allowed_tools or event.get("mcp_servers"):
+                    if sorted(event.get("tools") or []) != allowed_tools or event.get(
+                        "mcp_servers"
+                    ):
                         raise GatewayError(
                             "isolation_failed", "CLI unexpectedly enabled tools or MCP servers"
                         )
@@ -147,16 +173,25 @@ class ClaudeAdapter:
                 if kind == "stream_event":
                     inner = event.get("event", {})
                     delta = inner.get("delta", {})
+                    if inner.get("type") == "message_start":
+                        held = ""
                     if inner.get("type") == "message_delta" and delta.get("stop_reason"):
                         native_finish = delta["stop_reason"]
+                        if held and native_finish != "tool_use":
+                            sent_text += held
+                            yield {"type": "text", "text": held}
+                        held = ""
                     if (
                         inner.get("type") == "content_block_delta"
                         and delta.get("type") == "text_delta"
                         and not output  # a structured answer is the final result only
                     ):
                         text = delta.get("text", "")
-                        sent_text += text
-                        yield {"type": "text", "text": text}
+                        if web:
+                            held += text
+                        else:
+                            sent_text += text
+                            yield {"type": "text", "text": text}
                 if kind == "rate_limit_event":
                     # Store only the structured quota signal; percentages may be absent.
                     info = event.get("rate_limit_info", {})
