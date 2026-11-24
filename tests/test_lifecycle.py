@@ -217,3 +217,49 @@ async def test_deadline_releases_request_slot(settings):
     assert service.pending == 0
     assert service.store.request(job.id)["state"] == "interrupted"
     service.store.close()
+
+
+async def test_per_app_concurrency_leaves_room_for_other_apps(settings):
+    settings.concurrency = 3
+    settings.app_concurrency = 2
+    settings.max_queue = 1
+    settings.queue_timeout = 0.05
+    adapter = FakeAdapter()
+    adapter.delay = 10
+    service = make_service(settings, adapter)
+    heavy = [await service.start(ChatRequest(**payload()), project="heavy") for _ in range(2)]
+    # The busy app's next request waits on its own cap, then times out...
+    with pytest.raises(GatewayError) as exc:
+        await service.start(ChatRequest(**payload()), project="heavy")
+    assert exc.value.code == "queue_timeout"
+    assert "this app's slots" in exc.value.message
+    # ...while another app still gets the remaining global slot at once.
+    other = await service.start(ChatRequest(**payload()), project="other")
+    # The global cap still applies across apps.
+    with pytest.raises(GatewayError) as exc:
+        await service.start(ChatRequest(**payload()), project="third")
+    assert exc.value.code == "queue_timeout"
+    assert "all 3 are busy" in exc.value.message
+    for job in (*heavy, other):
+        await job.close()
+    assert service.pending == 0
+    assert service.apps == {}
+    assert service.semaphore._value == 3
+    service.store.close()
+
+
+async def test_queue_full_is_per_app(settings):
+    settings.concurrency = 2
+    settings.app_concurrency = 1
+    settings.max_queue = 0
+    adapter = FakeAdapter()
+    adapter.delay = 10
+    service = make_service(settings, adapter)
+    first = await service.start(ChatRequest(**payload()), project="a")
+    with pytest.raises(GatewayError, match="queue is full for app 'a'"):
+        await service.start(ChatRequest(**payload()), project="a")
+    second = await service.start(ChatRequest(**payload()), project="b")
+    await first.close()
+    await second.close()
+    assert service.apps == {}
+    service.store.close()

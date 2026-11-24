@@ -40,7 +40,10 @@ class Settings(StrictModel):
     trusted_networks: list[str] = Field(default_factory=list)
     default_model: str | None = None
     concurrency: int = Field(default=1, ge=1, le=8)
-    max_queue: int = Field(default=8, ge=0, le=100)
+    # Running requests allowed per calling app (project), so one busy app cannot take every
+    # slot. Unset means no per-app cap beyond the global one.
+    app_concurrency: int | None = Field(default=None, ge=1, le=8)
+    max_queue: int = Field(default=8, ge=0, le=100)  # waiting requests allowed per app
     queue_timeout: float = Field(default=30, gt=0, le=600)
     request_timeout: float = Field(default=180, gt=0, le=3600)
     max_body_bytes: int = Field(default=1_000_000, ge=1024, le=10_000_000)

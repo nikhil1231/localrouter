@@ -19,8 +19,9 @@ TEMPLATE = """# Account directories are independent; no credentials are copied b
 state_dir = ".localrouter"
 auth_mode = "local"
 default_model = "anthropic/claude-sonnet-5.5"
-concurrency = 1
-max_queue = 8
+concurrency = 1      # running requests, all apps together
+# app_concurrency = 1  # running requests per calling app (defaults to concurrency)
+max_queue = 8        # waiting requests per app
 queue_timeout = 30
 request_timeout = 180
 

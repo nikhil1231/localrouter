@@ -83,6 +83,8 @@ class Service:
         )
         self.semaphore = asyncio.Semaphore(settings.concurrency)
         self.pending = 0
+        # project -> [semaphore, pending]; entries go away when an app has nothing pending.
+        self.apps = {}
         self.busy = set()
         self.tasks = set()
 
@@ -129,11 +131,16 @@ class Service:
             raise GatewayError(
                 "provider_unavailable", f"No enabled account for provider {model.provider}", 503
             )
-        if self.pending >= self.settings.concurrency + self.settings.max_queue:
+        project = project or "unknown"
+        per_app = min(
+            self.settings.app_concurrency or self.settings.concurrency, self.settings.concurrency
+        )
+        app = self.apps.get(project)
+        if app and app[1] >= per_app + self.settings.max_queue:
             logger.warning("queue full: project=%s model=%s refused", project, model.id)
             raise GatewayError(
                 "queue_full",
-                f"Request queue is full ({self.settings.concurrency} running and "
+                f"Request queue is full for app '{project}' ({per_app} running and "
                 f"{self.settings.max_queue} waiting)",
                 503,
                 retry_after=10,
@@ -198,11 +205,22 @@ class Service:
             )
         self.busy.update((cid, rid))
         self.pending += 1
+        app = self.apps.setdefault(project, [asyncio.Semaphore(per_app), 0])
+        app[1] += 1
+        held = None
         try:
-            await asyncio.wait_for(self.semaphore.acquire(), self.settings.queue_timeout)
+            # The app's own slot first, so its backlog waits there rather than in the global
+            # queue ahead of other apps. One deadline covers both waits.
+            async with asyncio.timeout(self.settings.queue_timeout):
+                held = "app"
+                await app[0].acquire()
+                held = "global"
+                await self.semaphore.acquire()
         except BaseException as exc:
+            if held == "global":
+                app[0].release()
             self.busy.difference_update((cid, rid))
-            self.pending -= 1
+            self._leave(project)
             if isinstance(exc, TimeoutError):
                 logger.warning(
                     "queue timeout: project=%s model=%s waited %ss with %d requests pending",
@@ -211,16 +229,21 @@ class Service:
                     self.settings.queue_timeout,
                     self.pending + 1,
                 )
+                busy = (
+                    f"all {per_app} of this app's slots are busy"
+                    if held == "app"
+                    else f"all {self.settings.concurrency} are busy"
+                )
                 raise GatewayError(
                     "queue_timeout",
                     f"Timed out after {self.settings.queue_timeout:g}s waiting for an execution "
-                    f"slot: all {self.settings.concurrency} are busy",
+                    f"slot: {busy}",
                     503,
                     retry_after=10,
                 ) from exc
             raise
         job = Job(rid, cid, model.id, PROVIDER_LABELS[model.provider])
-        job.project = project or "unknown"
+        job.project = project
         job.mode = "exec" if request.is_exec() else "text"
         job.ignored = ignored
         allow_fallbacks = request.provider is None or request.provider.allow_fallbacks
@@ -253,8 +276,16 @@ class Service:
             return
         self.tasks.discard(completed)
         self.busy.difference_update((job.conversation, job.id))
-        self.pending -= 1
         self.semaphore.release()
+        self.apps[job.project][0].release()
+        self._leave(job.project)
+
+    def _leave(self, project):
+        self.pending -= 1
+        app = self.apps[project]
+        app[1] -= 1
+        if not app[1]:
+            del self.apps[project]
 
     async def _turn(self, job, model, account, messages, session, spec, options):
         # A structured answer is held back until it has been validated.

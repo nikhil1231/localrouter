@@ -200,7 +200,7 @@ curl -s '127.0.0.1:8787/admin/usage?by=project,model&granularity=day&format=tabl
 
 Routing details are in `X-Conversation-ID`, `X-Account-ID`, and `X-Routing-Reason` response headers rather than a custom JSON body field.
 
-One worker and one CLI process run by default. Queue size, execution time, body size, and output size are bounded. Cancellation and disconnects terminate the process group. Safe/restricted mode disables tools and customizations, and the adapter verifies subscription authentication. It removes inherited API keys and provider overrides from the child environment. Prompts go over stdin, not through shell interpolation.
+One worker and one CLI process run by default. `concurrency` caps running requests overall and `app_concurrency` caps them per calling app (the project name from `X-LocalRouter-Project`, `X-Title`, or the container name), so one app with a lot to do cannot take every slot; an app over its cap waits behind its own requests, not in front of other apps. `max_queue` is how many requests each app may have waiting. Queue size, execution time, body size, and output size are bounded. Cancellation and disconnects terminate the process group. Safe/restricted mode disables tools and customizations, and the adapter verifies subscription authentication. It removes inherited API keys and provider overrides from the child environment. Prompts go over stdin, not through shell interpolation.
 
 The gateway does not enable paid overage; it stops if the CLI reports overage use. This is detection after an event, not a guarantee against charges if extra usage was already enabled on the account.
 
