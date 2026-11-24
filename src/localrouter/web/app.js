@@ -59,7 +59,7 @@ const niceAccount = (id) =>
       ? "Codex"
       : id === "agy"
         ? "Antigravity"
-        : id || "Unspecified";
+        : id || "Not selected";
 const niceProvider = (id) =>
   ({ claude: "Claude", codex: "Codex", agy: "Antigravity" })[id] || "Unspecified";
 const palette = ["#e99880", "#76b2a5", "#b6c7ec", "#b9a3d6"];
@@ -533,7 +533,7 @@ function renderLedger(rows, sum) {
       project: `<td title="${escape(row.project)}"><button class="table-project" data-project="${escape(row.project)}" title="Filter by ${escape(row.project)}">${escape(row.project)}</button></td>`,
       provider: `<td>${escape(niceProvider(row.provider))}</td>`,
       model: `<td class="model-name" title="${escape(row.model)}">${escape(niceModel(row.model))}</td>`,
-      account: `<td><span class="account-pill">${escape(niceAccount(row.account))}</span></td>`,
+      account: `<td><span class="account-pill"${row.account ? "" : ' title="Request failed before a subscription was selected; no subscription usage was recorded."'}>${escape(niceAccount(row.account))}</span></td>`,
       all: "<td>All usage</td>",
     })[dim];
   $("ledger-body").innerHTML = grouped.length
@@ -576,7 +576,12 @@ async function load() {
       optionsFor(
         key,
         label,
-        snapshot.rows.map((row) => row[key]),
+        key === "account"
+          ? [
+              ...snapshot.accounts.map((account) => account.id),
+              ...snapshot.rows.map((row) => row.account),
+            ]
+          : snapshot.rows.map((row) => row[key]),
         display,
       );
     $("error").hidden = true;
