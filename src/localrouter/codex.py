@@ -7,7 +7,7 @@ from contextlib import aclosing
 from pathlib import Path
 
 from .claude import BASE_SYSTEM, WEB_INSTRUCTIONS, make_prompt
-from .errors import GatewayError
+from .errors import GatewayError, snippet
 from .process import capture, json_lines
 from .structured import openai_strict, with_instructions
 
@@ -192,7 +192,12 @@ class CodexAdapter:
                     }
                     done = True
                 elif kind == "turn.failed" or (kind == "error" and not done):
-                    detail = event.get("message") or json.dumps(event.get("error", ""))
+                    error = event.get("error")
+                    detail = (
+                        event.get("message")
+                        or (error.get("message") if isinstance(error, dict) else None)
+                        or json.dumps(error or "")
+                    )
                     failure = limit_code(str(detail))
                 if kind == "turn.failed":
                     break
@@ -201,7 +206,7 @@ class CodexAdapter:
         if failure == "effort_unsupported":
             raise GatewayError(failure, f"Model {model.cli_model} does not take this effort", 400)
         if failure and not done:
-            raise GatewayError(failure, f"Codex reported {failure}", 503)
+            raise GatewayError(failure, f"Codex reported {failure}: {snippet(detail)}", 503)
         if not done:
             raise GatewayError("missing_result", "CLI exited without a completed turn")
         if not answer:

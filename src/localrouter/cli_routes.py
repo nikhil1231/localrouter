@@ -168,7 +168,12 @@ async def result(rid: uuid.UUID, body: Result, request: Request):
             body.error,
             body.duration,
         )
-    service.store.touch(row["account"], time.time() + 60 if body.failure else 0)
+    if body.failure:
+        service.router.cool(
+            row["account"], body.failure, "reported by a host claude run (localrouter-claude)", 60
+        )
+    else:
+        service.store.touch(row["account"])
     return {"status": "recorded"}
 
 

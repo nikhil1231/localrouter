@@ -5,7 +5,7 @@ import os
 from contextlib import aclosing
 
 from .claude import BASE_SYSTEM, make_prompt
-from .errors import GatewayError
+from .errors import GatewayError, snippet
 from .process import json_lines
 from .structured import with_instructions
 
@@ -96,7 +96,8 @@ class AgyAdapter:
             raise GatewayError("missing_result", "CLI exited without a result")
         if result.get("status") != "SUCCESS":
             code = failure_code(result)
-            raise GatewayError(code, f"agy reported {code}", 503)
+            detail = snippet(result.get("error") or result.get("status"))
+            raise GatewayError(code, f"agy reported {code}: {detail}", 503)
         answer = (result.get("response") or "").strip()
         if not answer:
             # Headless mode auto-denies any tool that needs permission and then ends the turn.

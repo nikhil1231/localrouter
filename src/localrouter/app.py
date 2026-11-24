@@ -188,7 +188,7 @@ def create_app(settings, token=None, adapter=None):
 
     @app.exception_handler(GatewayError)
     async def gateway_error(request, exc):
-        return JSONResponse(exc.payload(), status_code=exc.status)
+        return JSONResponse(exc.payload(), status_code=exc.status, headers=exc.headers())
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):

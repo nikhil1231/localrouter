@@ -120,6 +120,33 @@ def test_same_provider_pre_output_failover(client, adapter):
     assert result.headers["x-account-id"] == "b"
 
 
+def test_unavailable_error_says_why_each_account_is_out(client, adapter):
+    adapter.failures["a"] = GatewayError(
+        "rate_limit", "Claude reported rate_limit: 429 slow down", 503
+    )
+    client.put(
+        "/admin/accounts/b/quota",
+        headers=HEADERS,
+        json={"window": "seven_day", "used_percentage": 100, "resets_at": time.time() + 7200},
+    )
+    first = client.post("/v1/chat/completions", headers=HEADERS, json=payload())
+    assert first.status_code == 503
+    assert (
+        "a: failed on this request (rate_limit: Claude reported rate_limit: 429 slow down)"
+        in (first.json()["error"]["message"])
+    )
+    # The next request is refused while a cools down, and is told when to come back.
+    second = client.post("/v1/chat/completions", headers=HEADERS, json=payload())
+    error = second.json()["error"]
+    assert second.status_code == 503
+    assert (
+        "a: cooling down for 60s after rate_limit: Claude reported rate_limit" in error["message"]
+    )
+    assert "b: seven_day quota at 100% until" in error["message"]
+    assert 55 <= int(second.headers["retry-after"]) <= 60
+    assert error["metadata"]["retry_after"] == int(second.headers["retry-after"])
+
+
 def test_quota_observations_and_unknown_fallback(client, adapter):
     now = time.time()
     for account, short, weekly in [("a", 20, 85), ("b", 50, 40)]:

@@ -102,7 +102,9 @@ class Service:
             raise GatewayError("unknown_model", "Unknown model alias", 400)
         if request.is_exec() and model.provider != "codex":
             raise GatewayError(
-                "unsupported_mode", f"Exec mode is not supported for provider '{model.provider}'", 400
+                "unsupported_mode",
+                f"Exec mode is not supported for provider '{model.provider}'",
+                400,
             )
         if request.web_search() and model.provider not in WEB_PROVIDERS:
             raise GatewayError(
@@ -128,7 +130,14 @@ class Service:
                 "provider_unavailable", f"No enabled account for provider {model.provider}", 503
             )
         if self.pending >= self.settings.concurrency + self.settings.max_queue:
-            raise GatewayError("queue_full", "Request queue is full", 503)
+            logger.warning("queue full: project=%s model=%s refused", project, model.id)
+            raise GatewayError(
+                "queue_full",
+                f"Request queue is full ({self.settings.concurrency} running and "
+                f"{self.settings.max_queue} waiting)",
+                503,
+                retry_after=10,
+            )
         if request.session_id and not cid:
             cid = "session-" + hashlib.sha256(request.session_id.encode()).hexdigest()
         if cid and not request.session_id and not self.store.conversation(cid):
@@ -195,8 +204,19 @@ class Service:
             self.busy.difference_update((cid, rid))
             self.pending -= 1
             if isinstance(exc, TimeoutError):
+                logger.warning(
+                    "queue timeout: project=%s model=%s waited %ss with %d requests pending",
+                    project,
+                    model.id,
+                    self.settings.queue_timeout,
+                    self.pending + 1,
+                )
                 raise GatewayError(
-                    "queue_timeout", "Timed out waiting for an execution slot", 503
+                    "queue_timeout",
+                    f"Timed out after {self.settings.queue_timeout:g}s waiting for an execution "
+                    f"slot: all {self.settings.concurrency} are busy",
+                    503,
+                    retry_after=10,
                 ) from exc
             raise
         job = Job(rid, cid, model.id, PROVIDER_LABELS[model.provider])
@@ -342,6 +362,13 @@ class Service:
                                     None,
                                 )
                                 if codex_model:
+                                    logger.warning(
+                                        "request %s: falling back from %s to %s: %s",
+                                        job.id,
+                                        active_model.id,
+                                        codex_model.id,
+                                        exc.message,
+                                    )
                                     fallback_from = active_model.id
                                     active_model = codex_model
                                     excluded = set()
@@ -395,14 +422,17 @@ class Service:
                             )
                             await job.queue.put({"type": "text", "text": text})
                     except GatewayError as exc:
-                        retryable = exc.code in (
-                            "rate_limit",
-                            "authentication_failed",
-                            "cli_unavailable",
-                        )
+                        # Only failures that say the account itself is unusable cool it down.
+                        retryable = exc.cooldown > 0
                         if retryable:
-                            self.store.touch(account.id, time.time() + 60)
+                            self.router.cool(account.id, exc.code, exc.message, exc.cooldown)
                         if retryable and not job.emitted and allow_fallbacks:
+                            logger.info(
+                                "request %s: retrying without %s after %s",
+                                job.id,
+                                account.id,
+                                exc.code,
+                            )
                             excluded.add(account.id)
                             pinned = None
                             continue
@@ -464,6 +494,15 @@ class Service:
                         response,
                     )
                     self.record(job, result.get("usage"), False, started)
+                    logger.info(
+                        "request %s ok: project=%s model=%s account=%s reason=%s %.1fs",
+                        job.id,
+                        job.project,
+                        active_model.id,
+                        account.id,
+                        routing_reason,
+                        time.monotonic() - started,
+                    )
                     await job.queue.put({"type": "done", "response": response})
                     return
                 raise GatewayError(
@@ -485,7 +524,19 @@ class Service:
                     "request_timeout", "Request exceeded its execution deadline", 504
                 )
             elif not isinstance(exc, GatewayError):
+                logger.exception("request %s failed internally", job.id)
                 exc = GatewayError("internal_error", "Request failed internally", 500)
+            logger.warning(
+                "request %s failed: project=%s model=%s account=%s %s (%d) after %.1fs: %s",
+                job.id,
+                job.project,
+                job.model,
+                job.account or "-",
+                exc.code,
+                exc.status,
+                time.monotonic() - started,
+                exc.message,
+            )
             # Never block cleanup behind a full output queue.
             while job.queue.full():
                 job.queue.get_nowait()

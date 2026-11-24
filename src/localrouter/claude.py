@@ -2,7 +2,7 @@ import json
 import os
 from contextlib import aclosing
 
-from .errors import GatewayError
+from .errors import GatewayError, snippet
 from .process import json_lines
 from .structured import with_instructions
 
@@ -78,6 +78,15 @@ def command(binary, model, session, system, schema=None, effort=None, web=False)
         # The CLI adds one synthetic StructuredOutput tool and forces the answer through it.
         args += ["--json-schema", json.dumps(schema, ensure_ascii=False)]
     return args
+
+
+def error_text(event):
+    content = (event.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return snippet(content)
+    if isinstance(content, list):
+        return snippet(" ".join(b.get("text", "") for b in content if isinstance(b, dict)))
+    return ""
 
 
 def make_prompt(messages, resumed):
@@ -162,14 +171,20 @@ class ClaudeAdapter:
                         )
                 if kind == "assistant" and event.get("error"):
                     code = event["error"]
+                    # The CLI's own API error text, e.g. "API Error: 429 ..." or "You've hit
+                    # your weekly limit · resets ...", not model output.
+                    detail = error_text(event)
+                    suffix = f": {detail}" if detail else ""
                     if code in (
                         "rate_limit",
                         "authentication_failed",
                         "billing_error",
                         "model_not_found",
                     ):
-                        raise GatewayError(code, f"Claude reported {code}", 503)
-                    raise GatewayError("provider_error", "Claude could not complete the request")
+                        raise GatewayError(code, f"Claude reported {code}{suffix}", 503)
+                    raise GatewayError(
+                        "provider_error", f"Claude could not complete the request ({code}){suffix}"
+                    )
                 if kind == "stream_event":
                     inner = event.get("event", {})
                     delta = inner.get("delta", {})
@@ -202,8 +217,11 @@ class ClaudeAdapter:
                     yield {"type": "rate_limit", "data": info}
                 if kind == "result":
                     if event.get("is_error") or event.get("subtype") != "success":
+                        detail = snippet(event.get("result")) if event.get("is_error") else ""
                         raise GatewayError(
-                            "provider_error", "Claude returned an unsuccessful result"
+                            "provider_error",
+                            f"Claude returned an unsuccessful result ({event.get('subtype')})"
+                            + (f": {detail}" if detail else ""),
                         )
                     if not native_session:
                         raise GatewayError("missing_session", "Claude did not return a session ID")

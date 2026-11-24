@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import logging
 import os
 import secrets
 from pathlib import Path
@@ -163,6 +164,10 @@ def main():
                 )
             )
             return
+        logging.basicConfig(
+            level=os.environ.get("LOCALROUTER_LOG_LEVEL", "INFO").upper(),
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        )
         token = os.environ.get("LOCALROUTER_TOKEN")
         if settings.auth_mode == "token" and not token:
             token = (settings.state_dir / "token").read_text().strip()

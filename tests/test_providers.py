@@ -147,7 +147,7 @@ async def test_codex_exec_mode_rejects_missing_cwd(tmp_path, monkeypatch, codex_
         ("please log in again", "authentication_failed"),
     ],
 )
-async def test_codex_failures_are_classified_without_leaking(
+async def test_codex_failures_are_classified_with_their_reason(
     tmp_path, monkeypatch, codex_ok, message, code
 ):
     settings = make_settings(tmp_path)
@@ -162,7 +162,8 @@ async def test_codex_failures_are_classified_without_leaking(
             [{"type": "turn.failed", "error": {"message": message}}],
         )
     assert error.value.code == code
-    assert message not in error.value.message
+    # The client is told what Codex said, e.g. when the limit resets.
+    assert error.value.message == f"Codex reported {code}: {message}"
 
 
 async def test_codex_reconnect_warning_is_not_fatal(tmp_path, monkeypatch, codex_ok):
