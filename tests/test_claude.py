@@ -115,3 +115,34 @@ def test_resume_uses_only_new_turn():
     assert "--continue" not in args
     assert "--bare" not in args
     assert args[args.index("--tools") + 1] == ""
+
+
+async def test_argument_too_long_is_the_requests_fault(tmp_path, monkeypatch):
+    import errno
+
+    from localrouter import process
+
+    async def too_big(*args, **kwargs):
+        raise OSError(errno.E2BIG, "Argument list too long")
+
+    monkeypatch.setattr(process.asyncio, "create_subprocess_exec", too_big)
+    with pytest.raises(GatewayError) as caught:
+        async for _ in process.json_lines(["x"], env={}, cwd=tmp_path, stdin="", timeout=5):
+            pass
+    assert (caught.value.code, caught.value.status, caught.value.cooldown) == (
+        "request_too_large",
+        413,
+        0,
+    )
+
+
+async def test_missing_binary_still_cools_the_account(tmp_path):
+    from localrouter import process
+
+    with pytest.raises(GatewayError) as caught:
+        async for _ in process.json_lines(
+            [str(tmp_path / "missing")], env={}, cwd=tmp_path, stdin="", timeout=5
+        ):
+            pass
+    assert caught.value.code == "cli_unavailable"
+    assert caught.value.cooldown > 0

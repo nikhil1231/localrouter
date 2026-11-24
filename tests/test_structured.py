@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from conftest import HEADERS, payload
@@ -8,6 +9,7 @@ from localrouter.agy import AgyAdapter
 from localrouter.claude import ClaudeAdapter
 from localrouter.codex import CodexAdapter
 from localrouter.config import Account, Model, Settings
+from localrouter.errors import GatewayError
 
 STRICT = {
     "type": "object",
@@ -157,6 +159,9 @@ def fake_cli(monkeypatch, module, *runs):
 
     async def source(argv, **kwargs):
         seen.append({"argv": argv, **kwargs})
+        if "--system-prompt-file" in argv:
+            # The file is deleted after the run, so read it while the "CLI" runs.
+            seen[-1]["system"] = Path(argv[argv.index("--system-prompt-file") + 1]).read_text()
         for event in runs.pop(0):
             yield event
 
@@ -312,5 +317,49 @@ async def test_claude_prompts_for_json_object(tmp_path, monkeypatch, fake_auth):
     )
     argv = seen[0]["argv"]
     assert "--json-schema" not in argv
-    assert "single JSON object" in argv[argv.index("--system-prompt") + 1]
+    assert "single JSON object" in seen[0]["system"]
     assert out[0]["text"] == '{"a": 1}'
+
+
+async def test_claude_system_prompt_goes_in_a_file_that_is_removed(
+    tmp_path, monkeypatch, fake_auth
+):
+    settings = make_settings(tmp_path)
+    seen = fake_cli(
+        monkeypatch,
+        claude,
+        [
+            {"type": "system", "subtype": "init", "session_id": "s", "tools": []},
+            {"type": "result", "subtype": "success", "result": "ok", "session_id": "s"},
+        ],
+    )
+    big = "x" * 200_000  # over Linux's 128 KiB per-argument cap
+    messages = [{"role": "system", "content": big}, *MESSAGES]
+    async for _ in ClaudeAdapter(settings).run(
+        settings.accounts[0], settings.models[0], messages, None
+    ):
+        pass
+    argv = seen[0]["argv"]
+    assert "--system-prompt" not in argv
+    assert seen[0]["system"] == big
+    assert max(len(a) for a in argv) < 10_000
+    assert not Path(argv[argv.index("--system-prompt-file") + 1]).exists()
+
+
+async def test_claude_rejects_oversized_schema(tmp_path, monkeypatch, fake_auth):
+    settings = make_settings(tmp_path)
+    fake_cli(monkeypatch, claude)
+    schema = {"type": "object", "description": "x" * 150_000}
+    with pytest.raises(GatewayError) as caught:
+        await collect(
+            ClaudeAdapter(settings),
+            settings,
+            0,
+            structured.parse_response_format(
+                {"type": "json_schema", "json_schema": {"name": "s", "schema": schema}}
+            ),
+        )
+    assert caught.value.code == "schema_too_large"
+    assert caught.value.status == 413
+    assert caught.value.cooldown == 0
+    assert not list((settings.state_dir / "work" / "a").glob("system-*"))

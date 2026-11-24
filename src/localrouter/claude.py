@@ -1,6 +1,7 @@
 import json
 import os
-from contextlib import aclosing
+import tempfile
+from contextlib import aclosing, contextmanager, suppress
 
 from .errors import GatewayError, snippet
 from .process import json_lines
@@ -17,6 +18,8 @@ WEB_INSTRUCTIONS = (
     "You can search the web. Cite the sources you rely on as Markdown links in your answer."
 )
 BASE_SYSTEM = "You are a helpful text assistant. Answer the user's request directly."
+# The schema travels as one argv entry, and Linux caps a single argument at 128 KiB.
+MAX_SCHEMA_BYTES = 100_000
 
 
 def account_env(account):
@@ -36,7 +39,23 @@ def account_env(account):
     return env
 
 
-def command(binary, model, session, system, schema=None, effort=None, web=False):
+@contextmanager
+def system_prompt_file(workdir, system):
+    """The system prompt as a private file for one run, deleted afterwards.
+
+    On the command line a prompt over 128 KiB (Linux's per-argument cap) fails exec.
+    """
+    fd, name = tempfile.mkstemp(prefix="system-", suffix=".txt", dir=workdir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(system)
+        yield name
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(name)
+
+
+def command(binary, model, session, system_file, schema=None, effort=None, web=False):
     args = [
         binary,
         "--safe-mode",
@@ -62,8 +81,8 @@ def command(binary, model, session, system, schema=None, effort=None, web=False)
         "--no-chrome",
         "--model",
         model,
-        "--system-prompt",
-        system,
+        "--system-prompt-file",
+        str(system_file),
         "--system-prompt-snapshot",
         "on",
     ]
@@ -76,8 +95,17 @@ def command(binary, model, session, system, schema=None, effort=None, web=False)
         args += ["--resume", session]
     if schema is not None:
         # The CLI adds one synthetic StructuredOutput tool and forces the answer through it.
-        args += ["--json-schema", json.dumps(schema, ensure_ascii=False)]
+        args += ["--json-schema", schema_text(schema)]
     return args
+
+
+def schema_text(schema):
+    text = json.dumps(schema, ensure_ascii=False)
+    if len(text.encode()) > MAX_SCHEMA_BYTES:
+        raise GatewayError(
+            "schema_too_large", "Claude accepts at most 100 KB of JSON schema", 413, cooldown=0
+        )
+    return text
 
 
 def error_text(event):
@@ -127,119 +155,126 @@ class ClaudeAdapter:
             system = with_instructions(system, output)
         if web:
             system = f"{system}\n\n{WEB_INSTRUCTIONS}"
-        args = command(
-            self.settings.claude_binary,
-            model.cli_model,
-            session,
-            system,
-            output.schema if native else None,
-            effort=effort,
-            web=web,
-        )
-        allowed_tools = sorted(([STRUCTURED_TOOL] if native else []) + (WEB_TOOLS if web else []))
-        sent_text = ""
-        # With web search the answer can span several messages ("Let me look that up",
-        # search, answer), but the result holds only the last one. Each message is held
-        # back and sent only if it ends the turn, so narration never reaches the client.
-        held = ""
-        result_seen = False
-        native_finish = "end_turn"
-        native_session = session
-        async with aclosing(
-            json_lines(
-                args,
-                env=account_env(account),
-                cwd=workdir,
-                stdin=make_prompt(messages, bool(session)),
-                timeout=self.settings.request_timeout,
+        with system_prompt_file(workdir, system) as system_file:
+            args = command(
+                self.settings.claude_binary,
+                model.cli_model,
+                session,
+                system_file,
+                output.schema if native else None,
+                effort=effort,
+                web=web,
             )
-        ) as events:
-            async for event in events:
-                kind = event.get("type")
-                if event.get("session_id"):
-                    native_session = event["session_id"]
-                if kind == "system" and event.get("subtype") == "init":
-                    if sorted(event.get("tools") or []) != allowed_tools or event.get(
-                        "mcp_servers"
-                    ):
-                        raise GatewayError(
-                            "isolation_failed", "CLI unexpectedly enabled tools or MCP servers"
-                        )
-                    if event.get("apiKeySource") not in (None, "none"):
-                        raise GatewayError(
-                            "authentication_mode", "Expected subscription authentication", 503
-                        )
-                if kind == "assistant" and event.get("error"):
-                    code = event["error"]
-                    # The CLI's own API error text, e.g. "API Error: 429 ..." or "You've hit
-                    # your weekly limit · resets ...", not model output.
-                    detail = error_text(event)
-                    suffix = f": {detail}" if detail else ""
-                    if code in (
-                        "rate_limit",
-                        "authentication_failed",
-                        "billing_error",
-                        "model_not_found",
-                    ):
-                        raise GatewayError(code, f"Claude reported {code}{suffix}", 503)
-                    raise GatewayError(
-                        "provider_error", f"Claude could not complete the request ({code}){suffix}"
-                    )
-                if kind == "stream_event":
-                    inner = event.get("event", {})
-                    delta = inner.get("delta", {})
-                    if inner.get("type") == "message_start":
-                        held = ""
-                    if inner.get("type") == "message_delta" and delta.get("stop_reason"):
-                        native_finish = delta["stop_reason"]
-                        if held and native_finish != "tool_use":
-                            sent_text += held
-                            yield {"type": "text", "text": held}
-                        held = ""
-                    if (
-                        inner.get("type") == "content_block_delta"
-                        and delta.get("type") == "text_delta"
-                        and not output  # a structured answer is the final result only
-                    ):
-                        text = delta.get("text", "")
-                        if web:
-                            held += text
-                        else:
-                            sent_text += text
-                            yield {"type": "text", "text": text}
-                if kind == "rate_limit_event":
-                    # Store only the structured quota signal; percentages may be absent.
-                    info = event.get("rate_limit_info", {})
-                    if info.get("isUsingOverage"):
-                        raise GatewayError(
-                            "billing_error", "Subscription reported paid overage usage", 503
-                        )
-                    yield {"type": "rate_limit", "data": info}
-                if kind == "result":
-                    if event.get("is_error") or event.get("subtype") != "success":
-                        detail = snippet(event.get("result")) if event.get("is_error") else ""
+            allowed_tools = sorted(
+                ([STRUCTURED_TOOL] if native else []) + (WEB_TOOLS if web else [])
+            )
+            sent_text = ""
+            # With web search the answer can span several messages ("Let me look that up",
+            # search, answer), but the result holds only the last one. Each message is held
+            # back and sent only if it ends the turn, so narration never reaches the client.
+            held = ""
+            result_seen = False
+            native_finish = "end_turn"
+            native_session = session
+            async with aclosing(
+                json_lines(
+                    args,
+                    env=account_env(account),
+                    cwd=workdir,
+                    stdin=make_prompt(messages, bool(session)),
+                    timeout=self.settings.request_timeout,
+                )
+            ) as events:
+                async for event in events:
+                    kind = event.get("type")
+                    if event.get("session_id"):
+                        native_session = event["session_id"]
+                    if kind == "system" and event.get("subtype") == "init":
+                        if sorted(event.get("tools") or []) != allowed_tools or event.get(
+                            "mcp_servers"
+                        ):
+                            raise GatewayError(
+                                "isolation_failed", "CLI unexpectedly enabled tools or MCP servers"
+                            )
+                        if event.get("apiKeySource") not in (None, "none"):
+                            raise GatewayError(
+                                "authentication_mode", "Expected subscription authentication", 503
+                            )
+                    if kind == "assistant" and event.get("error"):
+                        code = event["error"]
+                        # The CLI's own API error text, e.g. "API Error: 429 ..." or "You've hit
+                        # your weekly limit · resets ...", not model output.
+                        detail = error_text(event)
+                        suffix = f": {detail}" if detail else ""
+                        if code in (
+                            "rate_limit",
+                            "authentication_failed",
+                            "billing_error",
+                            "model_not_found",
+                        ):
+                            raise GatewayError(code, f"Claude reported {code}{suffix}", 503)
                         raise GatewayError(
                             "provider_error",
-                            f"Claude returned an unsuccessful result ({event.get('subtype')})"
-                            + (f": {detail}" if detail else ""),
+                            f"Claude could not complete the request ({code}){suffix}",
                         )
-                    if not native_session:
-                        raise GatewayError("missing_session", "Claude did not return a session ID")
-                    final = event.get("result", "")
-                    if native and "structured_output" in event:
-                        final = json.dumps(event["structured_output"], ensure_ascii=False)
-                    if not sent_text:
-                        yield {"type": "text", "text": final}
-                    elif final != sent_text:
-                        raise GatewayError(
-                            "inconsistent_stream", "Claude's final text did not match its stream"
-                        )
-                    result_seen = True
-                    yield {
-                        "type": "result",
-                        "session": native_session,
-                        "usage": event.get("usage", {}),
-                        "native_finish_reason": native_finish,
-                    }
-        if not result_seen:
-            raise GatewayError("missing_result", "CLI exited without a successful result")
+                    if kind == "stream_event":
+                        inner = event.get("event", {})
+                        delta = inner.get("delta", {})
+                        if inner.get("type") == "message_start":
+                            held = ""
+                        if inner.get("type") == "message_delta" and delta.get("stop_reason"):
+                            native_finish = delta["stop_reason"]
+                            if held and native_finish != "tool_use":
+                                sent_text += held
+                                yield {"type": "text", "text": held}
+                            held = ""
+                        if (
+                            inner.get("type") == "content_block_delta"
+                            and delta.get("type") == "text_delta"
+                            and not output  # a structured answer is the final result only
+                        ):
+                            text = delta.get("text", "")
+                            if web:
+                                held += text
+                            else:
+                                sent_text += text
+                                yield {"type": "text", "text": text}
+                    if kind == "rate_limit_event":
+                        # Store only the structured quota signal; percentages may be absent.
+                        info = event.get("rate_limit_info", {})
+                        if info.get("isUsingOverage"):
+                            raise GatewayError(
+                                "billing_error", "Subscription reported paid overage usage", 503
+                            )
+                        yield {"type": "rate_limit", "data": info}
+                    if kind == "result":
+                        if event.get("is_error") or event.get("subtype") != "success":
+                            detail = snippet(event.get("result")) if event.get("is_error") else ""
+                            raise GatewayError(
+                                "provider_error",
+                                f"Claude returned an unsuccessful result ({event.get('subtype')})"
+                                + (f": {detail}" if detail else ""),
+                            )
+                        if not native_session:
+                            raise GatewayError(
+                                "missing_session", "Claude did not return a session ID"
+                            )
+                        final = event.get("result", "")
+                        if native and "structured_output" in event:
+                            final = json.dumps(event["structured_output"], ensure_ascii=False)
+                        if not sent_text:
+                            yield {"type": "text", "text": final}
+                        elif final != sent_text:
+                            raise GatewayError(
+                                "inconsistent_stream",
+                                "Claude's final text did not match its stream",
+                            )
+                        result_seen = True
+                        yield {
+                            "type": "result",
+                            "session": native_session,
+                            "usage": event.get("usage", {}),
+                            "native_finish_reason": native_finish,
+                        }
+            if not result_seen:
+                raise GatewayError("missing_result", "CLI exited without a successful result")

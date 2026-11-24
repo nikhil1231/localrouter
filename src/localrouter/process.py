@@ -1,12 +1,24 @@
 """Bounded JSONL subprocess transport; never invoke a shell."""
 
 import asyncio
+import errno
 import json
 import os
 import signal
 from contextlib import suppress
 
 from .errors import GatewayError
+
+
+def start_error(exc):
+    # E2BIG means one argument (Linux caps each at 128 KiB) or the whole command line was
+    # too long: the request's fault, so the account is not cooled down and no other
+    # account is tried, since it would fail the same way.
+    if exc.errno == errno.E2BIG:
+        return GatewayError(
+            "request_too_large", "The request is too large to pass to the CLI", 413, cooldown=0
+        )
+    return GatewayError("cli_unavailable", "Could not start the configured CLI", 503)
 
 
 async def stop_process(proc):
@@ -38,7 +50,7 @@ async def json_lines(argv, *, env, cwd, stdin, timeout):
             limit=2_000_000,
         )
     except OSError as exc:
-        raise GatewayError("cli_unavailable", "Could not start the configured CLI", 503) from exc
+        raise start_error(exc) from exc
 
     async def drain_stderr():
         # Never retain or forward stderr: it can include prompts and credentials.
@@ -95,7 +107,7 @@ async def capture(argv, *, env, cwd, timeout, limit=64_000):
             start_new_session=True,
         )
     except OSError as exc:
-        raise GatewayError("cli_unavailable", "Could not start the configured CLI", 503) from exc
+        raise start_error(exc) from exc
     try:
         async with asyncio.timeout(timeout):
             output = await proc.stdout.read(limit + 1)
