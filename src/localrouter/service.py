@@ -53,6 +53,7 @@ class Job:
     mode: str = "text"
     fallback_from: str | None = None
     ignored: list = field(default_factory=list)  # request parameters the CLI did not apply
+    priority: bool = False
 
     async def next(self):
         item = await self.queue.get()
@@ -157,7 +158,7 @@ class Service:
                     "messages": messages,
                     "conversation": cid,
                     "parameters": request.model_dump(
-                        exclude={"messages", "stream", "stream_options"}
+                        exclude={"messages", "stream", "stream_options", "priority"}
                     ),
                 },
                 sort_keys=True,
@@ -244,6 +245,7 @@ class Service:
             raise
         job = Job(rid, cid, model.id, PROVIDER_LABELS[model.provider])
         job.project = project
+        job.priority = request.priority
         job.mode = "exec" if request.is_exec() else "text"
         job.ignored = ignored
         allow_fallbacks = request.provider is None or request.provider.allow_fallbacks
@@ -322,6 +324,13 @@ class Service:
             {"role": "assistant", "content": text},
             {"role": "user", "content": structured.repair_prompt(problem, spec)},
         ]
+        # A repair is another provider turn and must respect newly observed reserve crossings.
+        self.router.select(
+            model,
+            pinned=account.id,
+            excluded=[a.id for a in self.settings.accounts if a.id != account.id],
+            priority=job.priority,
+        )
         text, second = await self._turn(job, model, account, retry, None, spec, options)
         usage = {
             k: result.get("usage", {}).get(k, 0) + second.get("usage", {}).get(k, 0)
@@ -370,9 +379,11 @@ class Service:
                     account = None
                     reason = None
                     try:
-                        account, reason = self.router.select(active_model, pinned, excluded)
+                        account, reason = self.router.select(
+                            active_model, pinned, excluded, priority=job.priority
+                        )
                     except GatewayError as exc:
-                        if exc.code == "accounts_unavailable":
+                        if exc.code in {"accounts_unavailable", "quota_reserved", "quota_unknown"}:
                             if (
                                 active_model.provider == "claude"
                                 and allow_fallbacks

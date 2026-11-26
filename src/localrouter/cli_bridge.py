@@ -364,6 +364,9 @@ def execute(
     reporter.replay()
     hint = resume_account(client, resume) if resume else None
     requested = os.environ.get("LOCALROUTER_ACCOUNT")
+    priority = os.environ.get("LOCALROUTER_PRIORITY", "false").lower()
+    if priority not in {"true", "false", "1", "0"}:
+        raise BridgeError("LOCALROUTER_PRIORITY must be true, false, 1 or 0")
     excluded = expired_profiles(client, minimum_ttl) if credential_copy else []
     if requested and requested != "auto":
         accounts = client.request("/cli/accounts")["accounts"]
@@ -382,6 +385,7 @@ def execute(
             "resume": resume,
             "resume_account": hint,
             "excluded": excluded,
+            "priority": priority in {"true", "1"},
             "migrate": bool(resume and not credential_copy and requested in (None, "", "auto")),
         },
     )

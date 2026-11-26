@@ -1,6 +1,6 @@
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, StrictBool, model_validator
 
 from .config import StrictModel
 from .structured import parse_response_format
@@ -56,6 +56,7 @@ class ProviderPreferences(StrictModel):
 
 
 class ChatRequest(StrictModel):
+    priority: StrictBool = False
     model: str | None = None
     messages: list[Message] | None = Field(default=None, min_length=1, max_length=1000)
     prompt: str | None = None

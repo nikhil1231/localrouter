@@ -32,6 +32,9 @@ class Store:
                 account TEXT PRIMARY KEY, last_used DOUBLE PRECISION NOT NULL DEFAULT 0,
                 cooldown DOUBLE PRECISION NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS routing_policy (
+                id BIGINT PRIMARY KEY CHECK (id = 1), policy TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS cli_sessions (
                 id TEXT PRIMARY KEY, account TEXT NOT NULL
             );
@@ -46,6 +49,20 @@ class Store:
         self.db.execute("UPDATE requests SET state='interrupted' WHERE state='running'")
         self.db.commit()
         self.usage = UsageLedger(self.db, usage_hourly_days, usage_retention_days)
+
+    def routing_policy(self, default):
+        from .config import RoutingPolicy
+
+        row = self.db.execute("SELECT policy FROM routing_policy WHERE id=1").fetchone()
+        return RoutingPolicy.model_validate_json(row["policy"]) if row else default
+
+    def save_routing_policy(self, policy):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO routing_policy VALUES (1, ?) "
+                "ON CONFLICT(id) DO UPDATE SET policy=excluded.policy",
+                (policy.model_dump_json(),),
+            )
 
     def conversation(self, cid):
         row = self.db.execute("SELECT * FROM conversations WHERE id=?", (cid,)).fetchone()

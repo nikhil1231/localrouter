@@ -489,3 +489,21 @@ time.sleep(60)
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.communicate(timeout=3)
+
+
+@pytest.mark.parametrize("priority,expected", [("false", 1), ("true", 0), ("1", 0), ("invalid", 1)])
+def test_wrapper_priority_reserve(bridge_server, client, native, tmp_path, priority, expected):
+    for account in ("a", "b"):
+        client.app.state.service.store.observe(account, "five_hour", 95, time.time() + 600, "test")
+    env = environment(tmp_path, bridge_server, native)
+    env["LOCALROUTER_PRIORITY"] = priority
+    result = subprocess.run(
+        [BIN / "localrouter-claude", "-p", "hi", "--output-format", "json"],
+        env=env,
+        capture_output=True,
+        timeout=15,
+    )
+    assert result.returncode == expected, result.stderr
+    assert (tmp_path / "capture.json").exists() == (expected == 0)
+    if priority == "invalid":
+        assert b"LOCALROUTER_PRIORITY must be" in result.stderr

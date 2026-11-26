@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException
 from .access import LocalAccess
 from .cli_routes import router as cli_router
 from .errors import GatewayError
+from .routing_routes import router as routing_router
 from .schemas import EFFORT_PROVIDERS, WEB_PROVIDERS, ChatRequest, QuotaObservation
 from .service import Job, Service
 from .store import Store
@@ -467,4 +468,5 @@ def create_app(settings, token=None, adapter=None):
         )
 
     app.include_router(cli_router, dependencies=[Depends(authorize)])
+    app.include_router(routing_router, dependencies=[Depends(authorize)])
     return app

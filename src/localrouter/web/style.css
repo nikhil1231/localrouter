@@ -1984,3 +1984,215 @@ h2 {
     animation: none !important;
   }
 }
+
+/* Routing controls share the dashboard's surfaces and responsive navigation. */
+.routing-form,
+.routing-preview,
+.routing-notes {
+  margin-bottom: 24px;
+  padding: 24px;
+}
+.routing-form fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.routing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin: 20px 0;
+  align-items: end;
+}
+.routing-grid label,
+#weight-controls {
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+}
+.routing-form select,
+.routing-preview select {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--surface-2);
+}
+.routing-form output {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  white-space: nowrap;
+}
+.routing-form .range-control {
+  padding: 16px 18px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  gap: 6px;
+}
+#weight-controls {
+  max-width: 560px;
+}
+.range-heading,
+.range-endpoints {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.range-heading {
+  font-weight: 500;
+}
+.range-endpoints {
+  color: var(--muted);
+  font-size: 11px;
+}
+.routing-form input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.routing-form input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 6px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0 var(--range-fill, 0%),
+    var(--border) var(--range-fill, 0%) 100%
+  );
+}
+.routing-form input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 6px;
+  background: var(--border);
+}
+.routing-form input[type="range"]::-moz-range-progress {
+  height: 6px;
+  border-radius: 6px;
+  background: var(--accent);
+}
+.routing-form input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  border: 3px solid var(--accent);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 4px #20283420;
+}
+.routing-form input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 3px solid var(--accent);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 4px #20283420;
+}
+.routing-form input[type="range"]:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.routing-form input[type="range"]:hover::-moz-range-thumb {
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.routing-form input[type="range"]:focus-visible {
+  outline: none;
+}
+.routing-form input[type="range"]:focus-visible::-webkit-slider-thumb {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+.routing-form input[type="range"]:focus-visible::-moz-range-thumb {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+.routing-toggle {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.routing-toggle input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.routing-help,
+.routing-notes p,
+#preview-status {
+  color: var(--muted);
+  font-size: 14px;
+}
+.routing-divider {
+  border-top: 1px solid var(--border);
+  padding-top: 24px;
+  margin-top: 24px;
+}
+.routing-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+}
+.routing-actions [role="status"] {
+  color: var(--muted);
+  font-size: 14px;
+}
+.routing-choice {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px;
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.routing-choice p {
+  margin: 8px 0;
+}
+.routing-choice small {
+  color: var(--muted);
+}
+.routing-preview td {
+  white-space: normal;
+  min-width: 100px;
+}
+.routing-preview td:last-child {
+  min-width: 240px;
+}
+.routing-notes code {
+  overflow-wrap: anywhere;
+}
+.routing-form .panel-heading,
+.routing-preview .panel-heading {
+  padding: 0;
+  margin-bottom: 20px;
+}
+.routing-form .routing-divider {
+  padding-top: 24px;
+}
+#routing-save {
+  background: var(--accent);
+  color: #fff;
+}
+@media (max-width: 700px) {
+  .routing-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .routing-form,
+  .routing-preview,
+  .routing-notes {
+    padding: 18px;
+  }
+}

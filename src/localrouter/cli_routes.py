@@ -5,7 +5,7 @@ import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Request
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from .config import Model, StrictModel
 from .errors import GatewayError
@@ -13,6 +13,7 @@ from .telemetry import clean_label
 
 
 class Start(StrictModel):
+    priority: StrictBool = False
     id: uuid.UUID
     project: str = Field(min_length=1, max_length=200)
     model: str | None = Field(default=None, max_length=200)
@@ -108,7 +109,9 @@ async def start(body: Start, request: Request):
                 "session_unknown", "Cannot locate the resumed session's account", 409
             )
     model = Model(id=model_id(service.settings, body.model), provider="claude", cli_model="unused")
-    account, reason = service.router.select(model, pinned=pinned, excluded=body.excluded)
+    account, reason = service.router.select(
+        model, pinned=pinned, excluded=body.excluded, priority=body.priority
+    )
     migrated_from = None
     if pinned and account.id != pinned:
         if not (body.migrate and body.resume):

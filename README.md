@@ -6,15 +6,17 @@ See [COMPATIBILITY.md](COMPATIBILITY.md) for the exact supported contract and [P
 
 ## Usage dashboard
 
-The read-only dashboard at **https://router.example.com** uses the existing Cloudflare Tunnel and
+The dashboard at **https://router.example.com** uses the existing Cloudflare Tunnel and
 the owner-only Access sign-in policy. It includes token and request trends, cache efficiency,
 project/model/account filters, subscription allowance observations, a sortable ledger, CSV export,
-and light/dark themes. It refreshes once a minute while visible. Unknown and stale quota readings
-are labelled explicitly; token counts do not imply a subscription quota percentage.
+and light/dark themes. The **Routing & priority** page controls reserves and account selection with
+a preview of normal and priority requests. It refreshes once a minute while visible. Unknown and
+stale quota readings are labelled explicitly; token counts do not imply a subscription quota percentage.
 
 The stack runs `localrouter dashboard --host 0.0.0.0 --port 8788` in `localrouter-dashboard`, a
 separate origin with no account/data mounts, database credentials or published host port. It reads
-only `/admin/dashboard` from the private API. Its only data route is `GET /api/usage`, and every
+usage from `/admin/dashboard` and proxies only the fixed `/admin/routing` control endpoints.
+Routing writes require a dashboard header and same-origin browser requests. Every
 page, asset and data request validates the Access JWT's RS256 signature, issuer, lifetime and
 application audience. The inference API and its existing local/browser boundary are unchanged.
 
@@ -162,6 +164,68 @@ Without a session identifier, each request starts a self-contained session using
 `Idempotency-Key` optionally identifies a logical request. Identical retries replay the saved response without generating again. Different content with the same key, or an interrupted prior request, returns 409. Interrupted native sessions are marked dirty; the next valid turn reconstructs the last committed history. Concurrent turns on one conversation are rejected.
 
 New chats use the lowest observed quota pressure when both five-hour and weekly readings are fresh for all eligible accounts. Otherwise they use the least recently used eligible account, with an explicit unknown-quota routing reason. Existing chats remain pinned while the account is available. Known exhausted windows remain blocked until reset. Failover stays within the requested provider and occurs only before text is produced; `provider.allow_fallbacks: false` disables retries.
+
+### Priority reserves and routing preferences
+
+An optional LocalRouter extension, `"priority": true`, allows a request to use reserved allowance.
+Omitting it (or sending `false`) means normal priority; other types are rejected. Existing callers
+need no request changes. By default the final **10% of both the five-hour and weekly windows** is
+reserved: normal requests cannot start on an account when either observation is at least 90% used.
+Both priorities share allowance below that threshold, and priority requests prefer accounts outside
+the reserve before using reserved ones. Neither priority may use a known exhausted account.
+Priority is per request, does not change execution queue ordering, and never interrupts running work.
+
+The dashboard's `/routing` page offers balanced (the existing maximum-of-two-windows score),
+five-hour, weekly, custom weighted balance, and least-recently-used modes. Reserve percentages are
+independently adjustable for each window, or protection can be disabled. Account eligibility is
+checked before ranking; changing ranking never bypasses reserves, exhaustion or cooldowns.
+Conversation affinity applies within the preferred eligible allowance group, so an existing chat
+may move to a different account when its old account enters the reserve. This reconstructs the
+visible history and may lose native cache benefits.
+
+If no account is eligible, requests receive 503 rather than waiting for a quota reset.
+`error.metadata.error_type` distinguishes `quota_reserved`, `quota_unknown` (strict unknown-quota
+policy), and `accounts_unavailable`; reset/cooldown observations supply `Retry-After` where known.
+The existing explicitly requested `auto_fallback`/`fallback_to_codex` option also applies when the
+Claude reserve blocks a request, subject to the same policy on the fallback provider.
+
+Missing or stale readings are allowed by default, with least-recently-used placement when any
+eligible account lacks either fresh window. The strict option blocks normal requests with incomplete
+readings; priority requests remain allowed. Known reserve crossings, like known exhaustion, remain
+effective until reset or a newer observation even when stale. There is no background quota polling:
+strict mode can require a manual observation or priority request to obtain fresh readings. Codex and
+agy currently report no quota percentages, so strict mode blocks their normal requests too.
+
+The reserve is an admission rule based on observed percentages, not an exact quota reservation.
+An admitted request can cross its threshold, concurrent/external usage can change readings, and
+expired readings do not prove how much of a new window has already been used. Checks run when
+execution starts, on failover, and before a structured-output correction turn. Already completed
+idempotent responses replay without consuming quota; changing priority does not change the logical
+generation or its idempotency fingerprint.
+
+The native CLI bridge accepts `LOCALROUTER_PRIORITY=true` (also `1`; `false`/`0` are normal),
+including `localrouter-exec`. Explicit account selection cannot bypass the reserve. CLI admission
+is checked when a process starts; later turns within a persistent process do not get another check.
+
+`GET /admin/routing` returns the effective policy, configuration defaults and configured providers.
+`PUT /admin/routing` saves a validated policy in Postgres; it applies to subsequent selections without
+restart and survives restarts. `POST /admin/routing/preview` accepts `provider` and an optional draft
+`policy`, returning account eligibility, quota freshness, scores, and rankings for both priorities
+without saving, touching last-use timestamps, or calling a model. These endpoints use the existing
+private API access controls. Dashboard controls proxy these endpoints without exposing inference or
+account profile paths. Reset to defaults edits the draft; **Save settings** applies it.
+
+Optional TOML defaults (database settings override these after a dashboard save):
+
+```toml
+[routing]
+reserve_enabled = true
+five_hour_reserve = 10
+seven_day_reserve = 10
+mode = "balanced" # five_hour, weekly, custom, least_recently_used
+five_hour_weight = 0.5 # custom mode: 0 = weekly only; 1 = five-hour only
+unknown_quota = "allow" # or block_normal
+```
 
 Claude's `rate_limit_event.rate_limit_info.unifiedWindows` supplies observed quota data. Data may be missing or stale after usage elsewhere. There is no background model polling. Claude owns prompt caching; session continuation and affinity improve reuse opportunities but cannot guarantee a cache hit. Usage reports cached input tokens separately from total input, and does not equate token counts to subscription quota percentages.
 

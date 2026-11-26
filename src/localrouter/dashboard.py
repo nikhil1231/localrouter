@@ -1,4 +1,4 @@
-"""Read-only web origin, separate from the private inference/control API."""
+"""Access-protected web origin with narrowly scoped routing controls."""
 
 import asyncio
 import json
@@ -15,11 +15,15 @@ import jwt
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
+from .config import RoutingPolicy
+from .routing_routes import PreviewRequest
+
 WEB = Path(__file__).with_name("web")
-WIDGET = "https://widgets.example.com"   # the Widget button (script) and its panel (frame)
+WIDGET = "https://widgets.example.com"  # the Widget button (script) and its panel (frame)
 ASSETS = {
     "app.js": "application/javascript",
     "data.mjs": "application/javascript",
+    "routing.js": "application/javascript",
     "style.css": "text/css",
     "icon.svg": "image/svg+xml",
     "vendor/chart.umd.js": "application/javascript",
@@ -81,6 +85,24 @@ class StatsSource:
             raise ValueError("Statistics response exceeded size limit")
         return json.loads(body)
 
+    def routing(self, method="GET", body=None, *, preview=False):
+        headers = {"Authorization": "Bearer " + self.token} if self.token else {}
+        data = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode()
+        request = urllib.request.Request(
+            self.base + "/admin/routing" + ("/preview" if preview else ""),
+            headers=headers,
+            data=data,
+            method=method,
+        )
+        with self.opener.open(request, timeout=10) as response:
+            result = response.read(1_000_001)
+        if len(result) > 1_000_000:
+            raise ValueError("Routing response exceeded size limit")
+        return json.loads(result)
+
 
 class UpdateChannel:
     """The button's line to the host. The dashboard has no Docker or systemd access, so it drops
@@ -137,7 +159,13 @@ class UpdateChannel:
 
 
 def create_dashboard_app(
-    *, team, audience, source_url="http://127.0.0.1:8787", token=None, validator=None, source=None,
+    *,
+    team,
+    audience,
+    source_url="http://127.0.0.1:8787",
+    token=None,
+    validator=None,
+    source=None,
     update_dir=None,
 ):
     validator = validator or AccessValidator(team, audience)
@@ -176,6 +204,10 @@ def create_dashboard_app(
     async def index():
         return FileResponse(WEB / "index.html", media_type="text/html")
 
+    @app.get("/routing")
+    async def routing_page():
+        return FileResponse(WEB / "routing.html", media_type="text/html")
+
     @app.get("/assets/{asset:path}")
     async def asset(asset: str):
         if asset not in ASSETS:
@@ -196,6 +228,34 @@ def create_dashboard_app(
         if not updates:
             return {"enabled": False}
         return await asyncio.to_thread(updates.status)
+
+    def dashboard_request(request):
+        origin = request.headers.get("origin")
+        return request.headers.get("x-localrouter-dashboard") == "routing" and (
+            not origin or urlsplit(origin).netloc == request.headers.get("host")
+        )
+
+    async def routing_call(method="GET", body=None, *, preview=False):
+        try:
+            return await asyncio.to_thread(source.routing, method, body, preview=preview)
+        except (OSError, ValueError, urllib.error.URLError):
+            return JSONResponse({"error": "Routing settings are temporarily unavailable."}, 503)
+
+    @app.get("/api/routing")
+    async def routing_read():
+        return await routing_call()
+
+    @app.put("/api/routing")
+    async def routing_save(body: RoutingPolicy, request: Request):
+        if not dashboard_request(request):
+            return JSONResponse({"error": "Refused: not a dashboard request."}, 403)
+        return await routing_call("PUT", body.model_dump())
+
+    @app.post("/api/routing/preview")
+    async def routing_preview(body: PreviewRequest, request: Request):
+        if not dashboard_request(request):
+            return JSONResponse({"error": "Refused: not a dashboard request."}, 403)
+        return await routing_call("POST", body.model_dump(), preview=True)
 
     @app.post("/api/update")
     async def update_start(request: Request):

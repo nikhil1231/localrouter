@@ -41,6 +41,16 @@ Optional session reuse uses `session_id` or `X-Conversation-ID`; normal stateles
 
 The former custom `localrouter` JSON field has moved to response headers. Internal state may still retain it for saved responses, but it is stripped from the public completion body, including idempotent replays.
 
+## LocalRouter priority extension
+
+Optional `priority` is a strict boolean, default `false`; `true` permits reserved subscription
+allowance. This is a LocalRouter extension, not an OpenRouter priority contract. It changes account
+eligibility, not model generation or queue ordering. By default normal requests cannot start when
+either observed window reaches 90% usage; priority requests can continue below 100%. The reserve
+and routing strategy are configurable through the dashboard. Rejections use the normal 503 error
+envelope, with `quota_reserved` or `quota_unknown` in `error.metadata.error_type`. Priority is
+excluded from the idempotency fingerprint, so a completed request can replay at either priority.
+
 ## Verification sources
 
 Checked against official OpenRouter documentation on 12 November 2026:

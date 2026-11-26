@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from .errors import GatewayError
 
 logger = logging.getLogger(__name__)
+WINDOWS = {"five_hour", "seven_day"}
 
 
 def clock(timestamp):
@@ -15,9 +16,12 @@ class Router:
     def __init__(self, settings, store):
         self.settings = settings
         self.store = store
-        # The most recent failure per account that put it on cooldown, so a client that is
-        # refused while it lasts is told why. In memory only: it explains, it never decides.
+        # Explanations only; persisted cooldowns decide availability.
         self.failures = {}
+
+    @property
+    def policy(self):
+        return self.store.routing_policy(self.settings.routing)
 
     def cool(self, account_id, code, message, seconds):
         until = time.time() + seconds
@@ -28,77 +32,168 @@ class Router:
         )
         return until
 
-    def explain(self, account, now, excluded):
-        """Why an account cannot take this request, and when it may again (None if unknown)."""
-        if not account.enabled:
-            return "disabled in config", None
-        failure = self.failures.get(account.id)
-        last = f"{failure['code']}: {failure['message']}" if failure else None
-        if account.id in excluded:
-            return f"failed on this request ({last or 'see logs'})", None
-        state = self.store.account_state(account.id)
-        if state["cooldown"] > now:
-            wait = state["cooldown"] - now
-            return f"cooling down for {wait:.0f}s after {last or 'a failure'}", wait
-        for q in self.store.quotas(account.id):
-            if q["resets"] > now and q["used"] >= 100:
-                return f"{q['window']} quota at {q['used']:.0f}% until {clock(q['resets'])}", (
-                    q["resets"] - now
+    def _evaluate(self, model, policy, now, excluded):
+        rows = []
+        for account in self.settings.accounts:
+            if account.provider != model.provider:
+                continue
+            state = self.store.account_state(account.id)
+            observations = [q for q in self.store.quotas(account.id) if q["resets"] > now]
+            fresh = {
+                q["window"]: q["used"]
+                for q in observations
+                if now - q["observed"] <= self.settings.quota_max_age
+            }
+            complete = fresh.keys() >= WINDOWS
+            reserved = [
+                q
+                for q in observations
+                if policy.reserve_enabled
+                and q["used"] >= 100 - getattr(policy, q["window"] + "_reserve")
+            ]
+            exhausted = [q for q in observations if q["used"] >= 100]
+            status, detail, wait = "available", "Available", None
+            failure = self.failures.get(account.id)
+            last = f"{failure['code']}: {failure['message']}" if failure else None
+            if not account.enabled:
+                status, detail = "disabled", "disabled in config"
+            elif account.id in excluded:
+                status, detail = "excluded", f"failed on this request ({last or 'see logs'})"
+            elif state["cooldown"] > now:
+                wait = state["cooldown"] - now
+                status, detail = (
+                    "cooldown",
+                    f"cooling down for {wait:.0f}s after {last or 'a failure'}",
                 )
-        return "unavailable", None
+            elif exhausted:
+                wait = max(q["resets"] - now for q in exhausted)
+                q = max(exhausted, key=lambda q: q["resets"])
+                status = "exhausted"
+                detail = f"{q['window']} quota at {q['used']:.0f}% until {clock(q['resets'])}"
+            elif reserved:
+                wait = max(q["resets"] - now for q in reserved)
+                status = "reserved"
+                detail = "Remaining allowance reserved for priority requests: " + "; ".join(
+                    f"{q['window']} at {q['used']:g}% until {clock(q['resets'])}" for q in reserved
+                )
+            elif not complete:
+                status, detail = "unknown", "Missing or stale quota observations"
+            pressure = None
+            if complete:
+                short, weekly = fresh["five_hour"], fresh["seven_day"]
+                if policy.mode == "balanced":
+                    pressure = max(short, weekly)
+                elif policy.mode == "five_hour":
+                    pressure = short
+                elif policy.mode == "weekly":
+                    pressure = weekly
+                elif policy.mode == "custom":
+                    pressure = (
+                        policy.five_hour_weight * short + (1 - policy.five_hour_weight) * weekly
+                    )
+            priority_ok = status in {"available", "reserved", "unknown"}
+            normal_ok = (
+                priority_ok
+                and status != "reserved"
+                and (complete or policy.unknown_quota == "allow")
+            )
+            rows.append(
+                {
+                    "id": account.id,
+                    "status": status,
+                    "detail": detail,
+                    "retry_after": wait,
+                    "normal_retry_after": (
+                        max(q["resets"] - now for q in exhausted + reserved)
+                        if status in {"exhausted", "reserved"}
+                        else wait
+                    ),
+                    "quota": [
+                        {**q, "fresh": now - q["observed"] <= self.settings.quota_max_age}
+                        for q in observations
+                    ],
+                    "complete": complete,
+                    "normal": normal_ok,
+                    "priority": priority_ok,
+                    "score": pressure,
+                    "last_used": state["last_used"],
+                }
+            )
+        return rows
 
-    def unavailable(self, model, now, excluded):
-        accounts = [a for a in self.settings.accounts if a.provider == model.provider]
-        if not accounts:
+    def _choose(self, rows, policy, priority, pinned):
+        candidates = [r for r in rows if r["priority" if priority else "normal"]]
+        # Shared allowance first, even when a conversation's old account is in reserve.
+        if priority and any(r["status"] != "reserved" for r in candidates):
+            candidates = [r for r in candidates if r["status"] != "reserved"]
+        if not candidates:
+            return [], None
+        complete = all(r["complete"] for r in candidates)
+        if policy.mode == "least_recently_used" or not complete:
+
+            def key(r):
+                return r["last_used"], r["id"]
+
+            reason = (
+                "least_recently_used"
+                if policy.mode == "least_recently_used"
+                else "least_recently_used_quota_unknown"
+            )
+        else:
+
+            def key(r):
+                return r["score"], r["last_used"], r["id"]
+
+            reason = (
+                "lowest_observed_usage"
+                if policy.mode == "balanced"
+                else f"lowest_{policy.mode}_usage"
+            )
+        candidates.sort(key=key)
+        affinity = next((r for r in candidates if r["id"] == pinned), None)
+        if affinity:
+            candidates.remove(affinity)
+            candidates.insert(0, affinity)
+            reason = "conversation_affinity"
+        if candidates[0]["status"] == "reserved":
+            reason += "_priority_reserve"
+        return candidates, reason
+
+    def unavailable(self, model, rows, priority=False):
+        if not rows:
             return GatewayError(
                 "accounts_unavailable", f"No {model.provider} account is configured", 503
             )
-        reasons, waits = [], []
-        for account in accounts:
-            reason, wait = self.explain(account, now, excluded)
-            reasons.append(f"{account.id}: {reason}")
-            if wait is not None:
-                waits.append(wait)
-        message = f"No {model.provider} account is available for {model.id}. " + "; ".join(reasons)
-        retry_after = min(waits) if waits else None
-        logger.warning("%s", message)
-        return GatewayError("accounts_unavailable", message, 503, retry_after=retry_after)
-
-    def select(self, model, pinned=None, excluded=()):
-        now = time.time()
-        candidates = []
-        for account in self.settings.accounts:
-            if not account.enabled or account.provider != model.provider or account.id in excluded:
-                continue
-            state = self.store.account_state(account.id)
-            if state["cooldown"] > now:
-                continue
-            observations = [q for q in self.store.quotas(account.id) if q["resets"] > now]
-            # A known exhausted window remains blocked until reset, even when stale.
-            if any(q["used"] >= 100 for q in observations):
-                continue
-            fresh = [q for q in observations if now - q["observed"] <= self.settings.quota_max_age]
-            pressure = max((q["used"] for q in fresh), default=None)
-            candidates.append((account, pressure, state["last_used"]))
-        if not candidates:
-            raise self.unavailable(model, now, excluded)
-        for account, _, _ in candidates:
-            if account.id == pinned:
-                return account, "conversation_affinity"
-        # Comparing percentages is meaningful only when both relevant windows are known for all.
-        complete = all(
-            {
-                q["window"]
-                for q in self.store.quotas(a.id)
-                if q["resets"] > now and now - q["observed"] <= self.settings.quota_max_age
-            }
-            >= {"five_hour", "seven_day"}
-            for a, _, _ in candidates
+        wait_key = "retry_after" if priority else "normal_retry_after"
+        waits = [r[wait_key] for r in rows if r[wait_key] is not None]
+        code = "accounts_unavailable"
+        if not priority and any(r["status"] == "reserved" for r in rows):
+            code = "quota_reserved"
+        elif not priority and any(r["status"] == "unknown" for r in rows):
+            code = "quota_unknown"
+        message = f"No {model.provider} account is available for {model.id}. " + "; ".join(
+            f"{r['id']}: {r['detail']}" for r in rows
         )
-        if complete:
-            candidates.sort(key=lambda x: (x[1], x[2], x[0].id))
-            reason = "lowest_observed_usage"
-        else:
-            candidates.sort(key=lambda x: (x[2], x[0].id))
-            reason = "least_recently_used_quota_unknown"
-        return candidates[0][0], reason
+        logger.warning("%s", message)
+        return GatewayError(code, message, 503, retry_after=min(waits) if waits else None)
+
+    def select(self, model, pinned=None, excluded=(), *, priority=False):
+        policy = self.policy
+        rows = self._evaluate(model, policy, time.time(), excluded)
+        candidates, reason = self._choose(rows, policy, priority, pinned)
+        if not candidates:
+            raise self.unavailable(model, rows, priority)
+        return next(a for a in self.settings.accounts if a.id == candidates[0]["id"]), reason
+
+    def preview(self, model, policy=None):
+        policy = policy or self.policy
+        rows = self._evaluate(model, policy, time.time(), ())
+        result = {"policy": policy.model_dump(), "accounts": rows}
+        for priority, name in ((False, "normal"), (True, "priority")):
+            candidates, reason = self._choose(rows, policy, priority, None)
+            result[name] = {
+                "account": candidates[0]["id"] if candidates else None,
+                "reason": reason,
+                "ranking": [r["id"] for r in candidates],
+            }
+        return result

@@ -29,6 +29,15 @@ class Model(StrictModel):
     context_length: int | None = Field(default=None, gt=0)
 
 
+class RoutingPolicy(StrictModel):
+    reserve_enabled: bool = True
+    five_hour_reserve: float = Field(default=10, ge=0, le=100, allow_inf_nan=False)
+    seven_day_reserve: float = Field(default=10, ge=0, le=100, allow_inf_nan=False)
+    mode: Literal["balanced", "five_hour", "weekly", "custom", "least_recently_used"] = "balanced"
+    five_hour_weight: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    unknown_quota: Literal["allow", "block_normal"] = "allow"
+
+
 class Settings(StrictModel):
     state_dir: Path = Path(".localrouter")
     accounts: list[Account]
@@ -49,6 +58,7 @@ class Settings(StrictModel):
     max_body_bytes: int = Field(default=1_000_000, ge=1024, le=10_000_000)
     max_output_chars: int = Field(default=500_000, ge=1024, le=5_000_000)
     quota_max_age: float = Field(default=300, gt=0)
+    routing: RoutingPolicy = Field(default_factory=RoutingPolicy)
     # Usage telemetry: hourly buckets kept this long, then folded into daily buckets.
     usage_hourly_days: int = Field(default=14, ge=1, le=366)
     usage_retention_days: int = Field(default=730, ge=0)  # daily buckets; 0 keeps them forever
