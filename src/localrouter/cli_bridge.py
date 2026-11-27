@@ -149,14 +149,18 @@ def session_id(raw):
 
 
 def resume_account(client, session):
-    matches = []
+    """The account holding the transcript; after a failover several do, so take the newest."""
+    best = None
     for account in client.request("/cli/accounts")["accounts"]:
         root = Path(account["config_dir"]) / "projects"
-        if next(root.glob(f"*/{session}.jsonl"), None):
-            matches.append(account["id"])
-    if len(matches) > 1:
-        raise BridgeError("Resumed session exists in several profiles; account is ambiguous")
-    return matches[0] if matches else None
+        for transcript in root.glob(f"*/{session}.jsonl"):
+            try:
+                mtime = transcript.stat().st_mtime
+            except OSError:
+                continue
+            if best is None or mtime > best[0]:
+                best = (mtime, account["id"])
+    return best[1] if best else None
 
 
 def copy_session(session, old_dir, new_dir):

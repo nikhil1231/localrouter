@@ -11,7 +11,13 @@ from pathlib import Path
 import pytest
 from conftest import HEADERS, TOKEN
 
-from localrouter.cli_bridge import Observer, Reporter, copy_credential, copy_session
+from localrouter.cli_bridge import (
+    Observer,
+    Reporter,
+    copy_credential,
+    copy_session,
+    resume_account,
+)
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
 
@@ -65,6 +71,31 @@ def test_copy_session_brings_transcript_and_subagents(tmp_path):
     copy_session(session, old, new)
     assert (new / "projects" / "-home-x" / f"{session}.jsonl").read_text() == "{}\n"
     assert (new / "projects" / "-home-x" / session / "sub.jsonl").exists()
+
+
+def test_resume_account_prefers_newest_copy_after_failover(tmp_path):
+    session = str(uuid.uuid4())
+    old, new = tmp_path / "old", tmp_path / "new"
+    transcript = old / "projects" / "proj" / f"{session}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("{}\n")
+    (new / "projects").mkdir(parents=True)
+    copy_session(session, old, new)
+    copied = new / "projects" / "proj" / f"{session}.jsonl"
+    with copied.open("a") as file:
+        file.write("{}\n")
+    os.utime(copied, (time.time() + 10, time.time() + 10))
+
+    class Client:
+        def request(self, path):
+            return {
+                "accounts": [
+                    {"id": "old", "config_dir": str(old)},
+                    {"id": "new", "config_dir": str(new)},
+                ]
+            }
+
+    assert resume_account(Client(), session) == "new"
 
 
 def test_cli_legacy_resume_and_unknown_session(client):
