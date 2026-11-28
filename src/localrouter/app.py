@@ -13,6 +13,7 @@ from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException
 
 from .access import LocalAccess
+from .catalog import ModelCatalog
 from .cli_routes import router as cli_router
 from .errors import GatewayError
 from .routing_routes import router as routing_router
@@ -156,9 +157,17 @@ def create_app(settings, token=None, adapter=None):
         )
         service = Service(settings, store, adapter)
         app.state.service = service
+        catalog_task = None
         try:
+            if settings.discover_models:
+                catalog = ModelCatalog(settings)
+                await catalog.refresh()
+                catalog_task = asyncio.create_task(catalog.run())
             yield
         finally:
+            if catalog_task:
+                catalog_task.cancel()
+                await asyncio.gather(catalog_task, return_exceptions=True)
             await service.close()
             store.close()
             lock.close()

@@ -37,6 +37,8 @@ class Router:
         for account in self.settings.accounts:
             if account.provider != model.provider:
                 continue
+            if model.accounts is not None and account.id not in model.accounts:
+                continue
             state = self.store.account_state(account.id)
             observations = [q for q in self.store.quotas(account.id) if q["resets"] > now]
             fresh = {

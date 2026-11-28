@@ -16,6 +16,7 @@ MESSAGES = [{"role": "user", "content": "hi"}]
 
 def make_settings(tmp_path):
     return Settings(
+        discover_models=False,
         state_dir=tmp_path / "state",
         accounts=[
             Account(id="c", provider="codex", config_dir=tmp_path / "codex"),
@@ -314,6 +315,7 @@ def test_guide_requires_auth_in_token_mode(client):
 
 def test_auto_fallback_from_claude_to_codex(tmp_path):
     settings = Settings(
+        discover_models=False,
         state_dir=tmp_path / "state",
         accounts=[
             Account(id="claude-1", provider="claude", config_dir=tmp_path / "claude-1"),
@@ -357,6 +359,7 @@ def test_auto_fallback_from_claude_to_codex(tmp_path):
 
 def test_auto_fallback_with_fallback_to_codex_param(tmp_path):
     settings = Settings(
+        discover_models=False,
         state_dir=tmp_path / "state",
         accounts=[
             Account(id="claude-1", provider="claude", config_dir=tmp_path / "claude-1"),
@@ -383,6 +386,7 @@ def test_auto_fallback_with_fallback_to_codex_param(tmp_path):
 
 def test_call_params_mode_and_exec(tmp_path):
     settings = Settings(
+        discover_models=False,
         state_dir=tmp_path / "state",
         accounts=[
             Account(id="claude-1", provider="claude", config_dir=tmp_path / "claude-1"),

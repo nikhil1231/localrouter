@@ -110,10 +110,13 @@ async def capture(argv, *, env, cwd, timeout, limit=64_000):
         raise start_error(exc) from exc
     try:
         async with asyncio.timeout(timeout):
-            output = await proc.stdout.read(limit + 1)
-            if len(output) > limit:
-                raise GatewayError("authentication_failed", "CLI output exceeded limit", 503)
-            return await proc.wait(), output.decode(errors="replace")
+            chunks, size = [], 0
+            while chunk := await proc.stdout.read(min(8192, limit + 1 - size)):
+                size += len(chunk)
+                if size > limit:
+                    raise GatewayError("authentication_failed", "CLI output exceeded limit", 503)
+                chunks.append(chunk)
+            return await proc.wait(), b"".join(chunks).decode(errors="replace")
     except TimeoutError as exc:
         raise GatewayError("authentication_failed", "CLI status check timed out", 503) from exc
     finally:

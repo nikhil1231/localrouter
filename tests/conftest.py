@@ -4,8 +4,8 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
-from localrouter.app import create_app
 from localrouter import sqlpg
+from localrouter.app import create_app
 from localrouter.config import Account, Model, Settings
 
 TOKEN = "test-token-that-is-at-least-24-characters"
@@ -48,6 +48,7 @@ class FakeAdapter:
 def settings(tmp_path):
     return Settings(
         state_dir=tmp_path / "state",
+        discover_models=False,
         accounts=[
             Account(id="a", config_dir=tmp_path / "a"),
             Account(id="b", config_dir=tmp_path / "b"),

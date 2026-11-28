@@ -27,6 +27,8 @@ class Model(StrictModel):
     provider: Provider
     cli_model: str
     context_length: int | None = Field(default=None, gt=0)
+    # Discovered models are routed only to accounts that advertised them.
+    accounts: list[str] | None = None
 
 
 class RoutingPolicy(StrictModel):
@@ -42,6 +44,8 @@ class Settings(StrictModel):
     state_dir: Path = Path(".localrouter")
     accounts: list[Account]
     models: list[Model]
+    discover_models: bool = True
+    model_refresh_interval: float = Field(default=300, gt=0)
     claude_binary: str = "claude"
     codex_binary: str = "codex"
     agy_binary: str = "agy"

@@ -71,10 +71,10 @@ The application checks the actual TCP peer address against `trusted_networks` an
 
 | Account | Login | Models |
 | --- | --- | --- |
-| `claude-a` | `~/.local/share/localrouter/claude-b`, enabled in the deployed stack | `anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`, `claude/sonnet`, `claude/opus` |
+| `claude-a` | `~/.local/share/localrouter/claude-b`, enabled in the deployed stack | all models returned by Claude Code, under `anthropic/...`, plus `claude/...` aliases |
 | `claude-b` | `~/.claude`, enabled in the deployed stack | same Claude models |
-| `codex` | `~/.codex` (ChatGPT), shared with the host | `codex/gpt-6-astra` |
-| `agy` | its own HOME, `~/.local/share/localrouter/agy-home`, seeded with a copy of the OAuth token | `agy/gemini-3.8-flash-{high,medium,low}`, `agy/claude-sonnet-4-6`, `agy/claude-opus-4-6-thinking`, `agy/gpt-oss-120b-medium` |
+| `codex` | `~/.codex` (ChatGPT), shared with the host | all models returned by Codex, under `codex/...` |
+| `agy` | its own HOME, `~/.local/share/localrouter/agy-home`, seeded with a copy of the OAuth token | all models returned by `agy models`, under `agy/...` |
 
 The model ID fixes the provider; requests never fall back to another provider. Claude is the only provider with live quota observations and streaming deltas. Codex and agy deliver the final text as a single chunk, take no resumed session (each turn replays the visible transcript) and report usage without quota. The deployed Claude account IDs were swapped deliberately; the sample configuration still starts with one account enabled.
 
@@ -94,7 +94,20 @@ curl --fail-with-body http://127.0.0.1:8787/api/v1/chat/completions \
   }'
 ```
 
-Configured OpenRouter model IDs are `anthropic/claude-sonnet-5.5` and `anthropic/claude-opus-5.5`, mapped to exact CLI model names. Older local aliases `claude/sonnet` and `claude/opus` remain available. `GET /api/v1/models` lists the configured models. Other model IDs must be explicitly configured and available to the subscription; the service does not silently substitute a different model.
+`GET /api/v1/models` (also `/v1/models`) and the live guide list the full catalog. On startup and
+every five minutes, LocalRouter queries each enabled account: Claude's SDK initialization model
+list, Codex app-server's paginated `model/list` (including hidden entries), and `agy models`.
+Discovery makes no inference calls and runs one CLI at a time. Newly discovered models are also
+accepted by chat completions and routed to an account that advertised them. Claude's resolved
+names become OpenRouter IDs, e.g. `claude-haiku-5-5` becomes `anthropic/claude-haiku-5.5`.
+
+The `[[models]]` entries in TOML remain as explicit aliases, metadata overrides and startup
+fallbacks; they are merged with discovery, rather than restricting it. Configured IDs and defaults
+keep their existing meaning. A failed or empty lookup retains that account's last successful list
+for the lifetime of the process, or just the configured entries before its first success. Other
+accounts continue refreshing. Set `discover_models = false` to use only the configured list, or
+change `model_refresh_interval` (seconds, default `300`). The service never substitutes a different
+model for a requested ID.
 
 Set `stream: true` for SSE. Like OpenRouter, every successful stream ends with a usage chunk containing `choices[0]`, then `data: [DONE]`. Errors use a numeric HTTP `error.code`; a mid-stream error also includes a choice with `finish_reason: "error"`.
 
