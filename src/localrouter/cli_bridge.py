@@ -231,7 +231,7 @@ def expired_profiles(client, minimum_ttl):
     return excluded
 
 
-def child_env(profile):
+def child_env(profile, provider="claude"):
     env = {
         k: v
         for k, v in os.environ.items()
@@ -249,7 +249,13 @@ def child_env(profile):
             )
         )
     }
-    env["CLAUDE_CONFIG_DIR"] = profile
+    if provider == "codex":
+        for key in tuple(env):
+            if key.startswith(("OPENAI_", "AZURE_OPENAI_", "CODEX_")):
+                env.pop(key)
+        env["CODEX_HOME"] = profile
+    else:
+        env["CLAUDE_CONFIG_DIR"] = profile
     return env
 
 
@@ -344,6 +350,48 @@ class Observer:
             diagnostic("native output exceeded the telemetry parser limit; output was forwarded")
 
 
+class CodexObserver(Observer):
+    """Count native Codex JSONL without passing prompts, answers or tool events to the router."""
+
+    def __init__(self, reporter, output_format):
+        super().__init__(reporter, output_format)
+        self.session = None
+
+    def event(self, event):
+        if not isinstance(event, dict):
+            return
+        kind = event.get("type")
+        if kind == "thread.started":
+            self.session = event.get("thread_id")
+        elif kind in ("turn.completed", "turn.failed"):
+            raw = event.get("usage") or {}
+            cached = raw.get("cached_input_tokens", 0)
+            self.sequence += 1
+            detail = str(event.get("error") or "").lower()
+            failure = None
+            if kind == "turn.failed":
+                if any(mark in detail for mark in ("usage limit", "rate limit", "quota")):
+                    failure = "rate_limit"
+                elif any(mark in detail for mark in ("unauthorized", "log in", "login", "401")):
+                    failure = "authentication_failed"
+            self.reporter.event(
+                "result",
+                {
+                    "sequence": self.sequence,
+                    "usage": {
+                        "input_tokens": max(0, raw.get("input_tokens", 0) - cached),
+                        "cache_read_input_tokens": cached,
+                        "output_tokens": raw.get("output_tokens", 0),
+                    },
+                    "session": self.session,
+                    "error": kind == "turn.failed",
+                    "failure": failure,
+                    "duration": min(86400, time.monotonic() - self.started),
+                },
+            )
+            self.started = time.monotonic()
+
+
 def parent_death_signal(parent):
     # Linux: do not leave Claude running if the supervising wrapper is SIGKILLed.
     ctypes.CDLL(None).prctl(1, signal.SIGKILL)
@@ -361,19 +409,22 @@ def execute(
     project=None,
     credential_copy=None,
     minimum_ttl=0,
+    provider="claude",
 ):
     client = Client()
     rid = str(uuid.uuid4())
     reporter = Reporter(client, rid)
     reporter.replay()
-    hint = resume_account(client, resume) if resume else None
+    hint = resume_account(client, resume) if resume and provider == "claude" else None
     requested = os.environ.get("LOCALROUTER_ACCOUNT")
     priority = os.environ.get("LOCALROUTER_PRIORITY", "false").lower()
     if priority not in {"true", "false", "1", "0"}:
         raise BridgeError("LOCALROUTER_PRIORITY must be true, false, 1 or 0")
     excluded = expired_profiles(client, minimum_ttl) if credential_copy else []
     if requested and requested != "auto":
-        accounts = client.request("/cli/accounts")["accounts"]
+        accounts = client.request(
+            "/cli/accounts" + ("?provider=codex" if provider == "codex" else "")
+        )["accounts"]
         if not any(a["id"] == requested and a["enabled"] for a in accounts):
             raise BridgeError("The selected account is not enabled")
         if hint and hint != requested:
@@ -385,12 +436,18 @@ def execute(
             "id": rid,
             "project": project or os.environ.get("LOCALROUTER_PROJECT", "host-cli"),
             "model": model,
+            "provider": provider,
             "session": session,
             "resume": resume,
             "resume_account": hint,
             "excluded": excluded,
             "priority": priority in {"true", "1"},
-            "migrate": bool(resume and not credential_copy and requested in (None, "", "auto")),
+            "migrate": bool(
+                provider == "claude"
+                and resume
+                and not credential_copy
+                and requested in (None, "", "auto")
+            ),
         },
     )
     if selected.get("migrated_from"):
@@ -404,7 +461,7 @@ def execute(
     try:
         if credential_copy:
             copy_credential(selected["config_dir"], credential_copy, minimum_ttl)
-        env = child_env(selected["config_dir"])
+        env = child_env(selected["config_dir"], provider)
         # Container execution gets its account through the private credential copy, not this env.
         if credential_copy:
             env.pop("CLAUDE_CONFIG_DIR", None)
@@ -422,7 +479,7 @@ def execute(
 
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             old_handlers[signum] = signal.signal(signum, forward)
-        observer = Observer(reporter, output_format)
+        observer = (CodexObserver if provider == "codex" else Observer)(reporter, output_format)
         while chunk := os.read(proc.stdout.fileno(), 65536):
             sys.stdout.buffer.write(chunk)
             sys.stdout.buffer.flush()
@@ -464,6 +521,34 @@ def main():
             session=session_id(value(args, "--session-id")),
             resume=resume,
             output_format=value(args, "--output-format"),
+        )
+    except (BridgeError, OSError) as exc:
+        selection_metadata({"error": str(exc)})
+        diagnostic(str(exc))
+        return 1
+
+
+def codex_main():
+    """Forward native Codex arguments; the caller owns tools, sandbox and MCP configuration."""
+    args = sys.argv[1:]
+    binary = os.environ.get("LOCALROUTER_CODEX_BINARY", str(Path.home() / ".local/bin/codex"))
+    try:
+        if any(arg in args for arg in ("--help", "-h", "--version", "-V")):
+            os.execv(binary, [binary, *args])
+        if not args or args[0] != "exec" or "--json" not in args:
+            raise BridgeError("Use exec --json for native Codex routing and usage accounting")
+        resume = None
+        if "resume" in args:
+            i = args.index("resume")
+            resume = session_id(args[i + 1] if i + 1 < len(args) else None)
+            if not resume:
+                raise BridgeError("Codex resume requires an explicit session UUID")
+        return execute(
+            [binary, *args],
+            model=value(args, "--model", "-m"),
+            resume=resume,
+            output_format="stream-json",
+            provider="codex",
         )
     except (BridgeError, OSError) as exc:
         selection_metadata({"error": str(exc)})

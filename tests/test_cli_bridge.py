@@ -12,14 +12,119 @@ import pytest
 from conftest import HEADERS, TOKEN
 
 from localrouter.cli_bridge import (
+    CodexObserver,
     Observer,
     Reporter,
     copy_credential,
     copy_session,
     resume_account,
 )
+from localrouter.config import Account
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
+
+
+def test_codex_host_bridge_forwards_tools_and_counts_native_tokens(bridge_server, client, tmp_path):
+    profile = tmp_path / "codex-host"
+    client.app.state.service.settings.accounts.append(
+        Account(
+            id="codex",
+            provider="codex",
+            config_dir=tmp_path / "container-codex",
+            cli_config_dir=profile,
+        )
+    )
+    session = str(uuid.uuid4())
+    native = tmp_path / "native-codex"
+    native.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+Path(os.environ["CAPTURE"]).write_text(json.dumps({"argv":sys.argv[1:], "cwd":os.getcwd(),
+    "profile":os.environ.get("CODEX_HOME"), "prompt":sys.stdin.read(),
+    "key":os.environ.get("OPENAI_API_KEY"), "provider":os.environ.get("CODEX_MODEL_PROVIDER")}))
+print(json.dumps({"type":"thread.started","thread_id":os.environ["SESSION"]}))
+print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"native answer"}}))
+print(json.dumps({"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":70,"output_tokens":9}}))
+""")
+    native.chmod(0o755)
+    env = {
+        **os.environ,
+        "LOCALROUTER_URL": bridge_server,
+        "LOCALROUTER_TOKEN": TOKEN,
+        "LOCALROUTER_CODEX_BINARY": str(native),
+        "LOCALROUTER_REPORT_DIR": str(tmp_path / "reports"),
+        "LOCALROUTER_PROJECT": "my-agent/build/reply",
+        "SESSION": session,
+        "CAPTURE": str(tmp_path / "capture"),
+        "OPENAI_API_KEY": "must-not-reach-codex",
+        "CODEX_MODEL_PROVIDER": "must-not-reach-codex",
+    }
+    args = [
+        "exec",
+        "--json",
+        "--ignore-user-config",
+        "--sandbox",
+        "read-only",
+        "-m",
+        "test",
+        "-c",
+        'mcp_servers.my-agent={command="python3",args=["-m","my-agent.agent_tools"]}',
+        "-",
+    ]
+    result = subprocess.run(
+        [BIN / "localrouter-codex", *args],
+        input=b"literal $() `prompt`",
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    captured = json.loads((tmp_path / "capture").read_text())
+    assert captured == {
+        "argv": args,
+        "cwd": str(tmp_path),
+        "profile": str(profile),
+        "prompt": "literal $() `prompt`",
+        "key": None,
+        "provider": None,
+    }
+    rows = client.get(
+        "/admin/usage?project=my-agent/build/reply&by=project,model,account", headers=HEADERS
+    ).json()["rows"]
+    assert len(rows) == 1 and rows[0]["model"] == "codex/test" and rows[0]["account"] == "codex"
+    assert rows[0]["total_tokens"] == 109 and rows[0]["requests"] == 1
+    # Native JSONL is forwarded unchanged; the control plane receives no answer or tool input.
+    assert json.loads(result.stdout.splitlines()[1])["item"]["text"] == "native answer"
+    resumed = start(client, provider="codex", resume=session)
+    assert resumed.status_code == 200 and resumed.json()["account"] == "codex"
+    assert start(client, resume=session).status_code == 409
+    profiles = client.get("/cli/accounts?provider=codex", headers=HEADERS).json()["accounts"]
+    assert profiles == [{"id": "codex", "enabled": True, "config_dir": str(profile)}]
+
+
+def test_codex_observer_reports_failure_without_sending_error_text():
+    events = []
+
+    class Report:
+        def event(self, name, data):
+            events.append((name, data))
+
+    observer = CodexObserver(Report(), "stream-json")
+    observer.event(
+        {"type": "turn.failed", "error": {"message": "You reached your usage limit: PRIVATE"}}
+    )
+    assert events[0][1]["failure"] == "rate_limit" and events[0][1]["error"]
+    assert "PRIVATE" not in json.dumps(events)
+
+
+def test_codex_host_routing_preserves_reserves(client, tmp_path):
+    client.app.state.service.settings.accounts.append(
+        Account(id="codex", provider="codex", config_dir=tmp_path / "codex")
+    )
+    client.app.state.service.store.observe("codex", "seven_day", 91, time.time() + 600, "test")
+    assert start(client, provider="codex").status_code == 503
+    assert start(client, provider="codex", priority=True).json()["account"] == "codex"
 
 
 def start(client, **kwargs):

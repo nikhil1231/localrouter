@@ -1,4 +1,4 @@
-"""Control plane for caller-owned Claude processes. No prompts or credentials cross it."""
+"""Control plane for caller-owned CLI processes. No prompts or credentials cross it."""
 
 import time
 import uuid
@@ -13,6 +13,7 @@ from .telemetry import clean_label
 
 
 class Start(StrictModel):
+    provider: Literal["claude", "codex"] = "claude"
     priority: StrictBool = False
     id: uuid.UUID
     project: str = Field(min_length=1, max_length=200)
@@ -55,16 +56,20 @@ class Close(StrictModel):
     duration: float = Field(default=0, ge=0, le=86400, allow_inf_nan=False)
 
 
-def model_id(settings, name):
+def model_id(settings, name, provider="claude"):
     match = next(
         (
             m
             for m in settings.models
-            if m.provider == "claude" and name in (m.id, m.cli_model, m.id.removeprefix("claude/"))
+            if m.provider == provider
+            and (
+                name in (m.id, m.cli_model, m.id.removeprefix(provider + "/"))
+                or (name is None and provider == "codex")
+            )
         ),
         None,
     )
-    return match.id if match else "claude/" + (clean_label(name, 180) or "default")
+    return match.id if match else provider + "/" + (clean_label(name, 180) or "default")
 
 
 def bind(db, session, account):
@@ -80,12 +85,12 @@ router = APIRouter(prefix="/cli")
 
 
 @router.get("/accounts")
-async def profiles(request: Request):
+async def profiles(request: Request, provider: Literal["claude", "codex"] = "claude"):
     return {
         "accounts": [
             {"id": a.id, "enabled": a.enabled, "config_dir": str(a.cli_config_dir or a.config_dir)}
             for a in request.app.state.service.settings.accounts
-            if a.provider == "claude"
+            if a.provider == provider
         ]
     }
 
@@ -108,7 +113,15 @@ async def start(body: Start, request: Request):
             raise GatewayError(
                 "session_unknown", "Cannot locate the resumed session's account", 409
             )
-    model = Model(id=model_id(service.settings, body.model), provider="claude", cli_model="unused")
+    model = Model(
+        id=model_id(service.settings, body.model, body.provider),
+        provider=body.provider,
+        cli_model="unused",
+    )
+    if pinned and not any(
+        a.id == pinned and a.provider == body.provider for a in service.settings.accounts
+    ):
+        raise GatewayError("session_conflict", "Session belongs to another provider", 409)
     account, reason = service.router.select(
         model, pinned=pinned, excluded=body.excluded, priority=body.priority
     )
@@ -156,7 +169,8 @@ async def result(rid: uuid.UUID, body: Result, request: Request):
         return {"status": "already_recorded"}
     if row["closed"] or body.sequence != row["sequence"] + 1:
         raise GatewayError("report_conflict", "CLI results must arrive in order before close", 409)
-    model = model_id(service.settings, body.model) if body.model else row["model"]
+    provider = next(a.provider for a in service.settings.accounts if a.id == row["account"])
+    model = model_id(service.settings, body.model, provider) if body.model else row["model"]
     with service.store.db as db:
         bind(db, body.session, row["account"])
         db.execute(
@@ -172,9 +186,7 @@ async def result(rid: uuid.UUID, body: Result, request: Request):
             body.duration,
         )
     if body.failure:
-        service.router.cool(
-            row["account"], body.failure, "reported by a host claude run (localrouter-claude)", 60
-        )
+        service.router.cool(row["account"], body.failure, f"reported by a host {provider} run", 60)
     else:
         service.store.touch(row["account"])
     return {"status": "recorded"}

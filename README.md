@@ -336,6 +336,22 @@ Agent defaults `AGENT_CLAUDE` and `AGENT_LOCALROUTER_EXEC` to the sibling checko
 executables. All its calls are attributed to `my-agent`, visible at
 `/admin/usage?project=my-agent&by=project,model,account&format=table`.
 
+### Native Codex host bridge
+
+`bin/localrouter-codex exec --json ...` selects a Codex subscription through the same host control
+plane and forwards the native arguments, stdin, output, working directory and exit status. Configure
+the Codex account's `cli_config_dir` with its host profile path, just as for Claude. Subscription
+authentication uses `CODEX_HOME`; inherited OpenAI API keys and Codex provider overrides are removed.
+`LOCALROUTER_CODEX_BINARY` can override the executable. Account selection, priority reserves,
+private selection metadata, durable usage reports and cancellation work as on the Claude bridge.
+Codex's native turn usage separates cached input from uncached input; prompts and tool data never
+go to the control plane. Explicit `exec resume SESSION_UUID --json ...` remains pinned to its provider
+and account; the bridge does not copy native sessions between providers.
+
+The caller owns the host process's tool, MCP and sandbox settings. Agent uses this bridge with
+native execution tools disabled, its permission-checked file/shell MCP adapter, and the same approved
+MCP services as its Claude agent. The HTTP text and exec interfaces remain unchanged.
+
 ## Development
 
 ```bash

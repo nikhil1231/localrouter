@@ -15,6 +15,7 @@ dependencies = [
 [project.scripts]
 localrouter = "localrouter.cli:main"
 localrouter-claude = "localrouter.cli_bridge:main"
+localrouter-codex = "localrouter.cli_bridge:codex_main"
 localrouter-exec = "localrouter.cli_bridge:exec_main"
 
 [build-system]
