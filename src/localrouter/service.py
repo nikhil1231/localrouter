@@ -88,6 +88,8 @@ class Service:
         self.apps = {}
         self.busy = set()
         self.tasks = set()
+        self.checks = {}  # account id -> when its last quota check was started
+        self.router.on_stale_block = self.check_quota
 
     async def start(self, request, cid=None, key=None, project=None):
         selected = (
@@ -628,6 +630,63 @@ class Service:
             else:
                 continue
             self.store.observe(account, window, used, resets, "claude_rate_limit_event")
+
+    def check_quota(self, account_ids):
+        """Refresh old blocking readings with a minimal request of our own, never a caller's."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        now = time.time()
+        for account_id in account_ids:
+            if now - self.checks.get(account_id, 0) < self.settings.quota_recheck_after:
+                continue
+            account = next((a for a in self.settings.accounts if a.id == account_id), None)
+            models = [m for m in self.settings.models if account and m.provider == account.provider]
+            if not models:
+                continue
+            # The cheapest model the provider offers, when it is recognisable.
+            model = next((m for m in models if "haiku" in f"{m.id} {m.cli_model}"), models[0])
+            self.checks[account_id] = now
+            task = loop.create_task(self._check_quota(account, model))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+
+    async def _check_quota(self, account, model):
+        started = time.monotonic()
+        usage, error = None, False
+        try:
+            async with self.semaphore, asyncio.timeout(self.settings.request_timeout):
+                async with aclosing(
+                    self.adapters[model.provider].run(
+                        account, model, [{"role": "user", "content": "Reply with OK."}], None
+                    )
+                ) as events:
+                    async for event in events:
+                        if event["type"] == "rate_limit":
+                            self.observe_event(account.id, event["data"])
+                        elif event["type"] == "result":
+                            usage = event.get("usage")
+            logger.info("quota check on %s with %s done", account.id, model.id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            error = True
+            if isinstance(exc, GatewayError) and exc.cooldown > 0:
+                self.router.cool(account.id, exc.code, exc.message, exc.cooldown)
+            logger.warning("quota check on %s failed: %s", account.id, exc)
+        finally:
+            try:
+                self.store.usage.record(
+                    "localrouter-quota-check",
+                    model.id,
+                    account.id,
+                    usage,
+                    error,
+                    time.monotonic() - started,
+                )
+            except Exception:
+                logger.exception("Failed to record usage")
 
     async def close(self):
         tasks = list(self.tasks)

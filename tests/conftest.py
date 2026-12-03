@@ -19,6 +19,7 @@ class FakeAdapter:
         self.delay = 0
         self.outputs = []  # the output spec each call received
         self.replies = []  # texts to answer with, in order; then "Hello world"
+        self.rate_limits = {}  # account id -> rate_limit event data to report
 
     async def run(self, account, model, messages, session, output=None, **kwargs):
         self.calls.append((account.id, model.id, messages, session))
@@ -32,6 +33,8 @@ class FakeAdapter:
         else:
             yield {"type": "text", "text": "Hello"}
             yield {"type": "text", "text": " world"}
+        if account.id in self.rate_limits:
+            yield {"type": "rate_limit", "data": self.rate_limits[account.id]}
         yield {
             "type": "result",
             "session": session or f"session-{len(self.calls)}",

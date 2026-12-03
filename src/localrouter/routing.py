@@ -18,6 +18,8 @@ class Router:
         self.store = store
         # Explanations only; persisted cooldowns decide availability.
         self.failures = {}
+        # Called with the ids of accounts refused on an old blocking reading (set by Service).
+        self.on_stale_block = None
 
     @property
     def policy(self):
@@ -80,6 +82,10 @@ class Router:
                 )
             elif not complete:
                 status, detail = "unknown", "Missing or stale quota observations"
+            blockers = {"exhausted": exhausted, "reserved": reserved}.get(status, [])
+            stale = bool(blockers) and (
+                now - max(q["observed"] for q in blockers) > self.settings.quota_recheck_after
+            )
             pressure = None
             if complete:
                 short, weekly = fresh["five_hour"], fresh["seven_day"]
@@ -118,6 +124,7 @@ class Router:
                     "normal": normal_ok,
                     "priority": priority_ok,
                     "score": pressure,
+                    "stale_block": stale,
                     "last_used": state["last_used"],
                 }
             )
@@ -177,6 +184,12 @@ class Router:
             f"{r['id']}: {r['detail']}" for r in rows
         )
         logger.warning("%s", message)
+        stale = [r["id"] for r in rows if r["stale_block"]]
+        if stale and self.on_stale_block:
+            try:
+                self.on_stale_block(stale)
+            except Exception:
+                logger.exception("Failed to schedule a quota check")
         return GatewayError(code, message, 503, retry_after=min(waits) if waits else None)
 
     def select(self, model, pinned=None, excluded=(), *, priority=False):

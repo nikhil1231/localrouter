@@ -188,6 +188,14 @@ Both priorities share allowance below that threshold, and priority requests pref
 the reserve before using reserved ones. Neither priority may use a known exhausted account.
 Priority is per request, does not change execution queue ordering, and never interrupts running work.
 
+A reserve or exhausted reading blocks until its window resets, but usage can drop earlier (a manual
+reset), and a blocked account gets no traffic that would show it. So when a request is refused on a
+blocking reading older than `quota_recheck_after` (default 900 s), the router sends its own minimal
+request ("Reply with OK." on the provider's Haiku model) to that account to refresh the reading. A
+caller's request is never used for this. There is at most one check per account per interval, and
+only while requests are being refused. Checks are counted in usage as the
+`localrouter-quota-check` project.
+
 The dashboard's `/routing` page offers balanced (the existing maximum-of-two-windows score),
 five-hour, weekly, custom weighted balance, and least-recently-used modes. Reserve percentages are
 independently adjustable for each window, or protection can be disabled. Account eligibility is

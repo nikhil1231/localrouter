@@ -67,6 +67,75 @@ def test_stale_reserve_is_protected_until_reset_or_new_observation(client):
     assert post(client).status_code == 200
 
 
+def wait_for(condition, timeout=2):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def windows(short, weekly, reset):
+    return {
+        "unifiedWindows": {
+            "five_hour": {"utilization": short, "resetsAt": time.time() + 3600},
+            "seven_day": {"utilization": weekly, "resetsAt": reset},
+        }
+    }
+
+
+@pytest.mark.parametrize("used", [90, 100])
+def test_refusal_on_old_reading_rechecks_with_routers_own_request(client, adapter, used):
+    # A manual reset can drop usage before the stated reset, and a blocked account gets no
+    # traffic to observe it. The router checks with a minimal request, never a caller's.
+    service = client.app.state.service
+    week = time.time() + 7 * 86400
+    for account in ("a", "b"):
+        observe(service.store, account, 10, used, reset=week)
+    assert post(client).status_code == 503
+    time.sleep(0.05)
+    assert adapter.calls == []  # a recent reading is trusted
+
+    old = time.time() - service.settings.quota_recheck_after - 1
+    service.store.db.execute("UPDATE quota SET observed=?", (old,))
+    adapter.rate_limits = {"a": windows(0.05, 0.28, week), "b": windows(0.1, 0.96, week)}
+    assert post(client).status_code == 503  # the refused request is not the check
+    assert wait_for(lambda: len(adapter.calls) == 2)
+    assert {call[0] for call in adapter.calls} == {"a", "b"}
+    assert all(call[2] == [{"role": "user", "content": "Reply with OK."}] for call in adapter.calls)
+    assert wait_for(
+        lambda: all(
+            q["observed"] > old for account in ("a", "b") for q in service.store.quotas(account)
+        )
+    )
+    result = post(client)
+    assert result.status_code == 200
+    assert result.headers["x-account-id"] == "a"
+
+    # Blocked on old readings again, but checked within the interval: no second check.
+    for account in ("a", "b"):
+        observe(service.store, account, 10, used, reset=week)
+    service.store.db.execute("UPDATE quota SET observed=?", (old,))
+    calls = len(adapter.calls)
+    assert post(client).status_code == 503
+    time.sleep(0.05)
+    assert len(adapter.calls) == calls
+
+
+def test_quota_check_is_not_sent_while_another_account_serves(client, adapter):
+    service = client.app.state.service
+    observe(service.store, "a", 10, 95, reset=time.time() + 7 * 86400)
+    observe(service.store, "b", 10, 20)
+    service.store.db.execute(
+        "UPDATE quota SET observed=? WHERE account='a'",
+        (time.time() - service.settings.quota_recheck_after - 1,),
+    )
+    assert post(client).headers["x-account-id"] == "b"
+    time.sleep(0.05)
+    assert [call[0] for call in adapter.calls] == ["b"]
+
+
 @pytest.mark.parametrize(
     "mode,weight,expected",
     [

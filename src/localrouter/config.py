@@ -62,6 +62,11 @@ class Settings(StrictModel):
     max_body_bytes: int = Field(default=1_000_000, ge=1024, le=10_000_000)
     max_output_chars: int = Field(default=500_000, ge=1024, le=5_000_000)
     quota_max_age: float = Field(default=300, gt=0)
+    # A reserve or exhausted reading keeps blocking until its reset, but usage can drop
+    # earlier (a manual reset) and a blocked account gets no traffic to observe it. When a
+    # request is refused on a reading older than this, the router sends its own minimal
+    # request to that account to refresh it, at most once per account per interval.
+    quota_recheck_after: float = Field(default=900, gt=0)
     routing: RoutingPolicy = Field(default_factory=RoutingPolicy)
     # Usage telemetry: hourly buckets kept this long, then folded into daily buckets.
     usage_hourly_days: int = Field(default=14, ge=1, le=366)
