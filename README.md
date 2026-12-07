@@ -1,371 +1,280 @@
+<div align="center">
+
+<img src="src/localrouter/web/icon.svg" width="72" height="72" alt="" />
+
 # LocalRouter
 
-A local subscription-backed chat gateway with an OpenRouter-compatible **text Chat Completions** interface and a native Claude CLI bridge. It runs authenticated Claude Code, Codex and Antigravity (`agy`) CLI sessions. The HTTP chat interface returns JSON or SSE and supports structured output (`response_format` `json_object` and `json_schema`); client tool calling and images are not implemented in that chat interface. The CLI bridge preserves Claude's native tools, MCP, permissions, schemas and sessions.
+**One OpenRouter-compatible API over the Claude Code, Codex and Antigravity subscriptions you
+already pay for: quota-aware, multi-account and fully self-hosted.**
 
-See [COMPATIBILITY.md](COMPATIBILITY.md) for the exact supported contract and [PLAN.md](PLAN.md) for the roadmap.
+[![CI](https://github.com/nikhil1231/localrouter/actions/workflows/ci.yml/badge.svg)](https://github.com/nikhil1231/localrouter/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab)
+![FastAPI](https://img.shields.io/badge/FastAPI-async-009688)
 
-## Usage dashboard
+[**Live dashboard demo →**](https://nikhil1231.github.io/localrouter/) ·
+[Design notes](docs/design-notes.md) · [Guide](docs/guide.md) · [Compatibility](COMPATIBILITY.md)
 
-The dashboard at **https://router.example.com** uses the existing Cloudflare Tunnel and
-the owner-only Access sign-in policy. It includes token and request trends, cache efficiency,
-project/model/account filters, subscription allowance observations, a sortable ledger, CSV export,
-and light/dark themes. The **Routing & priority** page controls reserves and account selection with
-a preview of normal and priority requests. It refreshes once a minute while visible. Unknown and
-stale quota readings are labelled explicitly; token counts do not imply a subscription quota percentage.
+<img src="docs/images/dashboard-light.png" alt="The LocalRouter usage dashboard: token totals, cache hit rate, daily activity and per-subscription quota" width="900" />
 
-The stack runs `localrouter dashboard --host 0.0.0.0 --port 8788` in `localrouter-dashboard`, a
-separate origin with no account/data mounts, database credentials or published host port. It reads
-usage from `/admin/dashboard` and proxies only the fixed `/admin/routing` control endpoints.
-Routing writes require a dashboard header and same-origin browser requests. Every
-page, asset and data request validates the Access JWT's RS256 signature, issuer, lifetime and
-application audience. The inference API and its existing local/browser boundary are unchanged.
+</div>
 
-Configuration is through `DASHBOARD_ACCESS_TEAM`, `DASHBOARD_ACCESS_AUD`, and
-`DASHBOARD_ROUTER_URL` (default `http://127.0.0.1:8787`). `LOCALROUTER_TOKEN` supports a source in
-token-authenticated mode. The dashboard refuses to start without its Access settings. All assets,
-including Chart.js 4.6.1 (MIT), are self-hosted; no external scripts, fonts or analytics are loaded.
+---
 
-Charts use complete UTC buckets and the current partial bucket: hourly for the 24-hour view,
-daily for longer periods. The first and last buckets can overlap the requested boundary. All-time
-starts at the earliest recorded bucket. Ledger values are exact aggregates; compact chart labels
-can be inspected via tooltips or exported as CSV. Cache hit rate is cache-read input divided by
-all input (uncached + cache read + cache write). Input:output ratio divides all input by output
-and displays input tokens per output token. Mean duration uses the recorded aggregate duration.
-The ledger's Total input column includes uncached input, cache reads and cache writes.
-Charts show those three input components separately, so they are counted only once.
+You have a Claude subscription, maybe a ChatGPT plan too, and a pile of scripts, bots and agents that
+want an LLM. LocalRouter puts all of those subscriptions behind **one OpenAI/OpenRouter-style
+endpoint** on your machine. Point any OpenAI SDK at it, change the model name, and your own tools
+run on the plans you already pay for, with no per-call API bill.
 
-After UI changes, rebuild the shared image and update both services:
+It does this **without touching credentials**. Every request runs the official, unmodified CLI
+(`claude -p`, `codex exec`) under a profile you signed in to yourself. Around that it adds what a
+pile of shell scripts can't: quota-aware routing across accounts, priority reserves, conversation
+pinning for prompt-cache reuse, schema-validated JSON output, fair queuing between apps, and a
+dashboard showing where every token went.
 
-```bash
-cd deploy/localrouter
-docker compose up -d --build --wait
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8787/api/v1", api_key="local")
+reply = client.chat.completions.create(
+    model="anthropic/claude-sonnet-5.5",
+    messages=[{"role": "user", "content": "Summarise this changelog in three bullets: ..."}],
+)
 ```
 
-Dashboard checks: `node --test tests/test_dashboard.mjs` and `uv run pytest -q tests/test_dashboard.py`
-(the Python suite requires `TEST_DATABASE_URL`). Browser QA covers real usage on desktop and mobile,
-themes, filters, CSV, chart grouping, periods, empty results, and failed-refresh recovery.
+## Highlights
 
-## Running instance
+- **OpenRouter wire-compatible.** Chat completions, SSE streaming, `session_id`, `:online` web
+  search, `reasoning` effort and OpenRouter's error envelopes. Unsupported parameters follow
+  OpenRouter's own ignore-or-reject policy, and the ignored ones are named in a response header
+  ([contract](COMPATIBILITY.md)).
+- **Structured output you can trust.** `response_format` with `json_schema` works on every model.
+  Each provider gets its strongest native constraint, and the gateway then validates every answer
+  against the schema itself, allowing one correction turn before a clean 502. The OpenAI SDK's
+  `.parse(…, response_format=MyModel)` works unchanged.
+- **Quota-aware, multi-account routing.** Several subscriptions per provider. Requests go to the
+  account with the lowest observed five-hour/weekly pressure, and every response says why in
+  `X-Routing-Reason`. Unknown quota is labelled as unknown, never treated as zero.
+- **Priority reserves.** The last 10% of each window is kept for requests marked
+  `"priority": true`, so a background job can't starve an urgent one. The policy is editable live,
+  and a preview runs the real router before you save.
+- **Cache-friendly conversations.** Conversations stay pinned to one account and native session, and
+  only the new turn is forwarded, so the provider's prompt cache keeps hitting. Failover happens only
+  before the first token, and `Idempotency-Key` retries replay instead of regenerating.
+- **Fair admission control.** Global and per-app concurrency caps with per-app queues, so one busy
+  agent can't take every slot.
+- **Native CLI bridges for agents.** `localrouter-claude` / `localrouter-codex` are drop-in
+  replacements for `claude` / `codex` that keep their tools, MCP servers and permissions, but pick
+  the subscription centrally. Prompts never pass through the service.
+- **A dashboard worth opening.** Token trends, cache efficiency, per-app/model/account breakdowns,
+  live quota bars, CSV export, light and dark themes. It is a separate origin with no credentials,
+  behind Cloudflare Access or loopback-only. **[Try the demo](https://nikhil1231.github.io/localrouter/)**.
+- **Locked down by default.** Tools and MCP are off for the chat API. Inherited API keys are
+  stripped so usage can't silently move to pay-per-token billing. It never trusts forwarded headers,
+  refuses browser-originated requests, and refuses to bind wildcard addresses without a token.
 
-LocalRouter runs as the `localrouter` Docker stack, defined in `deploy/localrouter` (compose file, container config `localrouter.toml`, `stack.env`). It shows up on widgets.example.com as a service with a health probe. The image is built straight from this directory:
+## How it works
 
-```bash
-cd deploy/localrouter && docker compose up -d --build   # after changing code or localrouter.toml
-docker exec localrouter localrouter --config /app/localrouter.toml doctor
-docker logs -f localrouter
+```mermaid
+flowchart LR
+    subgraph callers["Your scripts, bots and agents"]
+        SDK["OpenAI / OpenRouter SDK<br/>curl, any HTTP client"]
+        AGENT["Agents that need real tools<br/>(MCP, shell, files)"]
+    end
+
+    subgraph lr["LocalRouter"]
+        API["OpenRouter-compatible API<br/>validation · SSE · structured output"]
+        BRIDGE["CLI bridge<br/>localrouter-claude / -codex"]
+        ADMIT["Admission<br/>global + per-app caps, queues"]
+        ROUTER["Router<br/>quota pressure · reserves<br/>pinning · failover"]
+        DB[("Postgres<br/>conversations · quota<br/>usage buckets · policy")]
+        DASH["Dashboard<br/>separate origin"]
+    end
+
+    subgraph clis["Official CLIs, unmodified"]
+        CC["claude -p"]
+        CX["codex exec"]
+        AG["agy (experimental)"]
+    end
+
+    SDK -->|"/api/v1/chat/completions"| API --> ADMIT --> ROUTER
+    AGENT --> BRIDGE -->|"which account?"| ROUTER
+    BRIDGE -. "runs the CLI locally,<br/>reports usage only" .-> CC
+    ROUTER --> CC & CX & AG
+    ROUTER <--> DB
+    DB --> DASH
+    CC --> S1["Claude subscription(s)"]
+    CX --> S2["ChatGPT plan"]
+    AG --> S3["Google plan"]
 ```
 
-| Caller | Base URL |
-| --- | --- |
-| Processes on this machine | `http://127.0.0.1:8787/api/v1` |
-| Containers on the `edge` network | `http://localrouter:8787/api/v1` |
-| Any other local container | `http://host.docker.internal:8787/api/v1` |
+A single request, end to end:
 
-**No API key or Authorization header is required.** Clients that insist on a nonempty key can use a placeholder; local mode ignores Authorization. `/v1` remains an equivalent alias for clients using that convention.
-
-For `host.docker.internal`, give the calling container a host-gateway entry (`extra_hosts: ["host.docker.internal:host-gateway"]`, or `--add-host=host.docker.internal:host-gateway`). A container's `127.0.0.1` is itself, not this service.
-
-The application checks the actual TCP peer address against `trusted_networks` and does not trust forwarded-IP headers. It rejects browser-originated requests. All allowed local processes and containers can use the subscriptions and inspect gateway state; they are the trust boundary. A new Docker network needs its subnet added to `trusted_networks` in the stack's `localrouter.toml`. A host process that connects to `172.17.0.1` is seen as the LAN address and refused: use `127.0.0.1`.
-
-### Accounts and models
-
-| Account | Login | Models |
-| --- | --- | --- |
-| `claude-a` | `~/.local/share/localrouter/claude-b`, enabled in the deployed stack | all models returned by Claude Code, under `anthropic/...`, plus `claude/...` aliases |
-| `claude-b` | `~/.claude`, enabled in the deployed stack | same Claude models |
-| `codex` | `~/.codex` (ChatGPT), shared with the host | all models returned by Codex, under `codex/...` |
-| `agy` | its own HOME, `~/.local/share/localrouter/agy-home`, seeded with a copy of the OAuth token | all models returned by `agy models`, under `agy/...` |
-
-The model ID fixes the provider; requests never fall back to another provider. Claude is the only provider with live quota observations and streaming deltas. Codex and agy deliver the final text as a single chunk, take no resumed session (each turn replays the visible transcript) and report usage without quota. The deployed Claude account IDs were swapped deliberately; the sample configuration still starts with one account enabled.
-
-Containment: Claude runs with tools and MCP off, except `WebSearch` when a request asks for web search. Codex runs ephemeral, read-only, ignoring user config, with the shell and other tool features switched off; its server-side web search is switched on only for a web-search request. **agy's file-reading and web tools cannot be disabled** (headless mode only auto-denies commands), so an agy prompt can read anything the container can see: its HOME (including its OAuth token), `/data`, and the mounted Claude and Codex account directories. The container is read-only, drops all capabilities and has no secrets other than those accounts.
-
-The agy binary is the host's, mounted read-only through `~/.local/bin`. Restart the stack after `agy update`. Claude Code and Codex are pinned in the Dockerfile.
-
-## Request example
-
-```bash
-curl --fail-with-body http://127.0.0.1:8787/api/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "anthropic/claude-sonnet-5.5",
-    "messages": [{"role":"user","content":"Explain prompt caching in two sentences."}],
-    "stream": false
-  }'
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant G as LocalRouter
+    participant R as Router
+    participant P as CLI process
+    C->>G: POST /api/v1/chat/completions (session_id, priority?)
+    G->>G: Validate, check history extends the stored conversation
+    G->>R: Pick account (pinned? reserve? lowest pressure?)
+    R-->>G: claude-work · reason: lowest_observed_usage
+    G->>P: Spawn claude -p --resume <session>, new turn on stdin
+    P-->>G: Stream deltas + rate_limit_event (quota %)
+    G-->>C: SSE chunks, X-Account-ID, X-Routing-Reason
+    G->>G: Record quota observation + usage bucket
+    Note over G,P: Fails before the first token? Retry on another account<br/>of the same provider. After it? Report, never stitch.
 ```
 
-`GET /api/v1/models` (also `/v1/models`) and the live guide list the full catalog. On startup and
-every five minutes, LocalRouter queries each enabled account: Claude's SDK initialization model
-list, Codex app-server's paginated `model/list` (including hidden entries), and `agy models`.
-Discovery makes no inference calls and runs one CLI at a time. Newly discovered models are also
-accepted by chat completions and routed to an account that advertised them. Claude's resolved
-names become OpenRouter IDs, e.g. `claude-haiku-5-5` becomes `anthropic/claude-haiku-5.5`.
+## Quick start
 
-The `[[models]]` entries in TOML remain as explicit aliases, metadata overrides and startup
-fallbacks; they are merged with discovery, rather than restricting it. Configured IDs and defaults
-keep their existing meaning. A failed or empty lookup retains that account's last successful list
-for the lifetime of the process, or just the configured entries before its first success. Other
-accounts continue refreshing. Set `discover_models = false` to use only the configured list, or
-change `model_refresh_interval` (seconds, default `300`). The service never substitutes a different
-model for a requested ID.
+You need the CLIs you want to route to, signed in on this machine (`claude auth login`, optionally
+`codex login`).
 
-Set `stream: true` for SSE. Like OpenRouter, every successful stream ends with a usage chunk containing `choices[0]`, then `data: [DONE]`. Errors use a numeric HTTP `error.code`; a mid-stream error also includes a choice with `finish_reason: "error"`.
-
-Common generation parameters such as `temperature`, `top_p`, `max_tokens`, and `stop` are accepted but **not applied**, because the CLI does not expose them. `X-LocalRouter-Ignored-Parameters` names these fields. This follows OpenRouter's default unsupported-parameter policy; set `provider.require_parameters: true` to receive an error instead. LocalRouter's own request/output limits still apply. Tool calls and images fail explicitly.
-
-### Reasoning effort
-
-`reasoning: {"effort": ...}` (OpenRouter) or `reasoning_effort` (OpenAI) sets how hard Claude and Codex think. Values are `low`, `medium`, `high`, `xhigh` and `max`; `none` and `minimal` run as `low`, the floor of both CLIs. Claude gets `--effort`, Codex `-c model_reasoning_effort=...`. If both fields are sent they must agree. A Codex model that rejects a level returns 400 `effort_unsupported`. agy has no effort setting (its model IDs carry it, such as `gemini-3.8-flash-high`), so there the field is ignored and listed in `X-LocalRouter-Ignored-Parameters`. `reasoning.max_tokens` and `reasoning.enabled` have no CLI equivalent and are ignored the same way. Omitting effort leaves each CLI on its default. Changing effort between turns of one Claude conversation may cost some prompt-cache hits.
-
-### Web search
-
-Send `plugins: [{"id": "web"}]` or append `:online` to the model ID, as on OpenRouter. Other plugin options (`max_results`, `engine`, `search_prompt`) are accepted and have no effect. Supported on Claude and Codex; agy returns 400, and so does a web search in exec mode.
-
-- Claude gets only its `WebSearch` tool, which runs on Anthropic's servers. `WebFetch` stays off because it downloads pages from this machine, so a prompt-injected page could aim it at internal services. Everything else (Bash, files, MCP) stays off and the isolation check still fails a run that reports any other tool.
-- Codex gets `web_search=live` (OpenAI's servers). The shell and other tools stay off, and the sandbox stays read-only.
-- Only the final answer reaches the client. Claude's "let me look that up" narration before a search is held back, so with web search Claude's answer arrives as one chunk at the end rather than as token deltas. Sources are cited inline in the text; OpenRouter's `annotations` (`url_citation`) are not produced.
-- Searches make requests slower and use more of the subscription quota. Search results are untrusted text in the model's context; with no tool able to act on them, the effect is limited to the answer itself.
-
-### Structured output
-
-`response_format` takes OpenAI's `{"type": "json_object"}` or `{"type": "json_schema", "json_schema": {"name", "schema", "strict", "description"}}`, so the OpenAI SDK's `client.chat.completions.parse(..., response_format=MyPydanticModel)` works unchanged. `message.content` is the answer as a JSON string. How each provider is constrained:
-
-| Provider | `json_schema` | `json_object` |
-| --- | --- | --- |
-| Claude | Native `--json-schema` (the CLI's synthetic `StructuredOutput` tool, the only tool the isolation check allows) | Asked for in the system prompt (the native tool returns `{}` for a bare object schema) |
-| Codex | Native `--output-schema` when the schema is in OpenAI's strict subset (root object; every object sets `additionalProperties: false` and requires all its properties); otherwise prompted | Prompted |
-| agy | Prompted (agy's own `--json-schema` makes Gemini reach for tools and return nothing) | Prompted |
-
-Whatever the route, the gateway validates the final answer against the schema (`jsonschema`, honouring `$schema`, default draft 2020-12) before returning it. A Markdown code fence around the JSON is tolerated. A non-conforming answer gets one correction turn, replayed statelessly; if that fails too the request returns 502 `invalid_structured_output`. `strict` is accepted and needs no special handling, since nothing unvalidated is returned. Streaming works, but the answer arrives as one chunk after validation. An invalid `response_format` returns 400 with the reason. `GET /api/v1/models` lists `response_format` and `structured_outputs` in `supported_parameters`, plus `reasoning` and `reasoning_effort` for Claude and Codex models.
-
-## Setup on a fresh checkout
-
-Requires Linux, Python 3.12+, `uv`, and Claude Code. Isolation flags were checked with Claude Code 2.1.318 and 2.1.322.
+### With Docker (includes Postgres)
 
 ```bash
+git clone https://github.com/nikhil1231/localrouter && cd localrouter
+mkdir -p .localrouter/docker-state
+docker compose up -d --build
+curl -s http://127.0.0.1:8787/api/v1/models | head
+```
+
+Edit [`docker/localrouter.toml`](docker/localrouter.toml) to enable Codex or add a second Claude
+account. Your `~/.claude` and `~/.codex` logins are mounted so token refreshes reach both sides.
+
+### With uv
+
+```bash
+docker run -d --name localrouter-pg -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_USER=localrouter -e POSTGRES_PASSWORD=localrouter postgres:17-alpine
+export DATABASE_URL=postgresql://localrouter:localrouter@127.0.0.1:5432/localrouter
+
 uv sync --locked
-uv run localrouter init
-uv run localrouter doctor
-uv run localrouter serve
+uv run localrouter init      # writes localrouter.toml and a private token
+uv run localrouter doctor    # checks each login without generating anything
+uv run localrouter serve     # http://127.0.0.1:8787/api/v1
 ```
 
-This checkout is already initialized. `init` refuses to overwrite `localrouter.toml`. New configuration defaults to token-free local mode and loopback-only binding. It also creates a private token file for optional authenticated mode. Set `auth_mode = "token"` to require that token later; current local mode never needs to read it.
-
-`doctor` checks login without generating an answer. The default profile uses the existing `~/.claude` login. Credentials are not copied and login is not changed automatically.
-
-## Two Claude organizations
-
-The subscriptions belong to two organizations sharing an email address. Their organization IDs distinguish them. Each organization needs a separate saved CLI profile for simultaneous routing.
-
-Both deployed profiles are connected and enabled. The sample configuration leaves the second profile disabled until login. (In the Docker stack its directory is `~/.local/share/localrouter/claude-b`, mounted as `/accounts/claude-b`; set `CLAUDE_CONFIG_DIR` to that and enable the entry in `deploy/localrouter/localrouter.toml`.) Outside Docker:
+And the dashboard, on your machine only:
 
 ```bash
-mkdir -p .localrouter/accounts/claude-b
-CLAUDE_CONFIG_DIR="$PWD/.localrouter/accounts/claude-b" claude auth login --claudeai
+uv run localrouter dashboard --local    # http://127.0.0.1:8788
 ```
 
-Choose the other organization in the browser, enable the `claude-b` entry in `localrouter.toml`, run `uv run localrouter doctor`, and restart the server. If an existing independent profile is already signed in, configure its absolute directory instead. `doctor` detects duplicate email/organization identities. 
-
-Keep each profile fixed to its organization. Automatic detection and invalidation when an existing profile is switched to a different organization remains a roadmap item.
-
-## Conversations and caching
-
-For native session reuse, supply the standard optional `session_id` field and send the complete visible history on each request, followed by one new user turn. The gateway maps that ID to a native session, verifies the history, and forwards only the new turn. An optional `X-Conversation-ID` extension is also supported, but is not required for basic OpenRouter-compatible requests.
-
-Without a session identifier, each request starts a self-contained session using its supplied transcript. This works without custom client changes, but does not guarantee native-session cache reuse. Edited histories need a new session identifier; a history conflict on an existing session returns 409. Imported histories are passed as a labelled transcript because the CLI text interface cannot import arbitrary provider-native assistant turns.
-
-`Idempotency-Key` optionally identifies a logical request. Identical retries replay the saved response without generating again. Different content with the same key, or an interrupted prior request, returns 409. Interrupted native sessions are marked dirty; the next valid turn reconstructs the last committed history. Concurrent turns on one conversation are rejected.
-
-New chats use the lowest observed quota pressure when both five-hour and weekly readings are fresh for all eligible accounts. Otherwise they use the least recently used eligible account, with an explicit unknown-quota routing reason. Existing chats remain pinned while the account is available. Known exhausted windows remain blocked until reset. Failover stays within the requested provider and occurs only before text is produced; `provider.allow_fallbacks: false` disables retries.
-
-### Priority reserves and routing preferences
-
-An optional LocalRouter extension, `"priority": true`, allows a request to use reserved allowance.
-Omitting it (or sending `false`) means normal priority; other types are rejected. Existing callers
-need no request changes. By default the final **10% of both the five-hour and weekly windows** is
-reserved: normal requests cannot start on an account when either observation is at least 90% used.
-Both priorities share allowance below that threshold, and priority requests prefer accounts outside
-the reserve before using reserved ones. Neither priority may use a known exhausted account.
-Priority is per request, does not change execution queue ordering, and never interrupts running work.
-
-A reserve or exhausted reading blocks until its window resets, but usage can drop earlier (a manual
-reset), and a blocked account gets no traffic that would show it. So when a request is refused on a
-blocking reading older than `quota_recheck_after` (default 900 s), the router sends its own minimal
-request ("Reply with OK." on the provider's Haiku model) to that account to refresh the reading. A
-caller's request is never used for this. There is at most one check per account per interval, and
-only while requests are being refused. Checks are counted in usage as the
-`localrouter-quota-check` project.
-
-The dashboard's `/routing` page offers balanced (the existing maximum-of-two-windows score),
-five-hour, weekly, custom weighted balance, and least-recently-used modes. Reserve percentages are
-independently adjustable for each window, or protection can be disabled. Account eligibility is
-checked before ranking; changing ranking never bypasses reserves, exhaustion or cooldowns.
-Conversation affinity applies within the preferred eligible allowance group, so an existing chat
-may move to a different account when its old account enters the reserve. This reconstructs the
-visible history and may lose native cache benefits.
-
-If no account is eligible, requests receive 503 rather than waiting for a quota reset.
-`error.metadata.error_type` distinguishes `quota_reserved`, `quota_unknown` (strict unknown-quota
-policy), and `accounts_unavailable`; reset/cooldown observations supply `Retry-After` where known.
-The existing explicitly requested `auto_fallback`/`fallback_to_codex` option also applies when the
-Claude reserve blocks a request, subject to the same policy on the fallback provider.
-
-Missing or stale readings are allowed by default, with least-recently-used placement when any
-eligible account lacks either fresh window. The strict option blocks normal requests with incomplete
-readings; priority requests remain allowed. Known reserve crossings, like known exhaustion, remain
-effective until reset or a newer observation even when stale. There is no background quota polling:
-strict mode can require a manual observation or priority request to obtain fresh readings. Codex and
-agy currently report no quota percentages, so strict mode blocks their normal requests too.
-
-The reserve is an admission rule based on observed percentages, not an exact quota reservation.
-An admitted request can cross its threshold, concurrent/external usage can change readings, and
-expired readings do not prove how much of a new window has already been used. Checks run when
-execution starts, on failover, and before a structured-output correction turn. Already completed
-idempotent responses replay without consuming quota; changing priority does not change the logical
-generation or its idempotency fingerprint.
-
-The native CLI bridge accepts `LOCALROUTER_PRIORITY=true` (also `1`; `false`/`0` are normal),
-including `localrouter-exec`. Explicit account selection cannot bypass the reserve. CLI admission
-is checked when a process starts; later turns within a persistent process do not get another check.
-
-`GET /admin/routing` returns the effective policy, configuration defaults and configured providers.
-`PUT /admin/routing` saves a validated policy in Postgres; it applies to subsequent selections without
-restart and survives restarts. `POST /admin/routing/preview` accepts `provider` and an optional draft
-`policy`, returning account eligibility, quota freshness, scores, and rankings for both priorities
-without saving, touching last-use timestamps, or calling a model. These endpoints use the existing
-private API access controls. Dashboard controls proxy these endpoints without exposing inference or
-account profile paths. Reset to defaults edits the draft; **Save settings** applies it.
-
-Optional TOML defaults (database settings override these after a dashboard save):
-
-```toml
-[routing]
-reserve_enabled = true
-five_hour_reserve = 10
-seven_day_reserve = 10
-mode = "balanced" # five_hour, weekly, custom, least_recently_used
-five_hour_weight = 0.5 # custom mode: 0 = weekly only; 1 = five-hour only
-unknown_quota = "allow" # or block_normal
-```
-
-Claude's `rate_limit_event.rate_limit_info.unifiedWindows` supplies observed quota data. Data may be missing or stale after usage elsewhere. There is no background model polling. Claude owns prompt caching; session continuation and affinity improve reuse opportunities but cannot guarantee a cache hit. Usage reports cached input tokens separately from total input, and does not equate token counts to subscription quota percentages.
-
-## Operations
-
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /healthz` | Process liveness |
-| `GET /readyz` | Configuration readiness; subscription login is checked per request |
-| `GET /admin/accounts` | Quota observations, freshness, source, and account state |
-| `PUT /admin/accounts/{id}/quota` | Manual observation with `window`, `used_percentage`, and future Unix `resets_at` |
-| `GET /admin/conversations/{id}` | Canonical history and interrupted-session status |
-| `GET /admin/usage` | Token usage per project; see below |
-
-### Usage telemetry
-
-Every finished request adds its token counts to an hourly bucket keyed by project, model and
-account, so the table grows with the number of callers rather than requests. Hourly buckets older
-than `usage_hourly_days` (default 14) are folded into daily buckets, which are dropped after
-`usage_retention_days` (default 730; 0 keeps them). No prompt or response text is recorded.
-
-The project is the first of: an `X-LocalRouter-Project` header, OpenRouter's `X-Title` app header,
-or the Docker container name of the caller (reverse DNS on the `edge` network). Loopback and
-bridge-gateway callers count as `host`; anything else unresolvable is recorded by IP address.
-
-Query parameters: `days` (default 7), `by` (any of `project,model,account`; default `project`),
-`granularity` (`hour` or `day`; omit for totals), `project` (filter), and `format=table` for a
-plain-text table. Columns are `requests`, `errors`, `input` (uncached), `cache_read`,
-`cache_write`, `output`, `prompt_tokens`, `total_tokens` and `duration_ms`. Past the hourly
-window, hourly views show each day's total at midnight UTC.
+### Try it
 
 ```bash
-curl -s '127.0.0.1:8787/admin/usage?days=30&format=table'
-curl -s '127.0.0.1:8787/admin/usage?by=project,model&granularity=day&format=table'
+curl http://127.0.0.1:8787/api/v1/chat/completions -H 'Content-Type: application/json' -d '{
+  "model": "anthropic/claude-sonnet-5.5",
+  "messages": [{"role": "user", "content": "Give me a haiku about routers."}],
+  "response_format": {"type": "json_schema", "json_schema": {"name": "haiku", "schema": {
+    "type": "object", "required": ["lines"], "additionalProperties": false,
+    "properties": {"lines": {"type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 3}}}}}
+}'
 ```
 
-Routing details are in `X-Conversation-ID`, `X-Account-ID`, and `X-Routing-Reason` response headers rather than a custom JSON body field.
+Every option is documented in [`localrouter.example.toml`](localrouter.example.toml). The
+[guide](docs/guide.md) covers streaming, reasoning effort, web search, conversations, priority
+reserves, the CLI bridges, telemetry and operations.
 
-One worker and one CLI process run by default. `concurrency` caps running requests overall and `app_concurrency` caps them per calling app (the project name from `X-LocalRouter-Project`, `X-Title`, or the container name), so one app with a lot to do cannot take every slot; an app over its cap waits behind its own requests, not in front of other apps. `max_queue` is how many requests each app may have waiting. Queue size, execution time, body size, and output size are bounded. Cancellation and disconnects terminate the process group. Safe/restricted mode disables tools and customizations, and the adapter verifies subscription authentication. It removes inherited API keys and provider overrides from the child environment. Prompts go over stdin, not through shell interpolation.
+## Terms of service and intended use
 
-The gateway does not enable paid overage; it stops if the CLI reports overage use. This is detection after an event, not a guarantee against charges if extra usage was already enabled on the account.
+> [!IMPORTANT]
+> **Last checked: 7 December 2026.** This is a summary to help you decide, **not legal advice**.
+> Providers change these terms often, so read the linked pages yourself before you rely on any of it.
 
-SQLite stores canonical history and idempotent responses. Claude stores its native transcripts in the account directory. Diagnostic prompt logging is not enabled, but conversation state is plaintext on disk under private filesystem permissions. Automatic retention/deletion is not yet implemented. Never delete your whole default `~/.claude` directory to clean this project. Temporary data and tests use disk, never `/dev/shm`.
+LocalRouter is built for **one person routing their own subscriptions to their own scripts on their
+own machine**. Every provider allows *some* use of its CLI in scripts, and every provider forbids
+sharing an account or reselling access. The details differ:
 
-## Native Claude CLI bridge (Agent and errands)
+| Provider | Clearly fine | Clearly not allowed | Grey area for a gateway like this |
+| --- | --- | --- | --- |
+| **Anthropic**: [Claude Code legal & compliance](https://code.claude.com/docs/en/legal-and-compliance), [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) | "An end user … signing in to the unmodified Claude Code binary with their own Claude subscription." LocalRouter only ever runs that binary. | Routing requests through subscription credentials "on behalf of their users". Collecting, storing or intermediating Claude.ai tokens. Making your account "available to anyone else". | The Consumer Terms bar automated access "except … via an Anthropic API Key or where we otherwise explicitly permit it", and `claude -p` isn't explicitly listed. Plan limits "assume ordinary, individual usage". |
+| **OpenAI**: [Terms of Use](https://openai.com/policies/row-terms-of-use/), [Codex auth](https://learn.chatgpt.com/docs/auth), [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode) | `codex exec` signed in with ChatGPT is documented for running Codex "in scripts". | Sharing credentials or making the account "available to anyone else". Circumventing "rate limits or restrictions". | The docs *recommend* API keys "for programmatic Codex CLI workflows" and say "Don't expose Codex execution in untrusted or public environments". |
+| **Google Antigravity**: [Additional Terms](https://antigravity.google/terms) | Headless CLI use, wrapping it in a third-party UI, calling it as a tool or subagent. | Using its OAuth tokens outside the official runtime. "Sharing, pooling, or reselling" entitlements. **Repurposing the harness "as a raw model proxy for an external agent loop or inference backend".** | The chat API's agy provider sits close to that last clause, so **agy is experimental and off by default**. Violations affect Antigravity access only, with an appeal. |
 
-`bin/localrouter-claude` is a stdlib-only host executable; it does not require the service's
-virtualenv. Use it wherever a caller would launch `claude`:
+What that means in practice:
 
-```bash
-LOCALROUTER_PROJECT=my-agent /path/to/localrouter/bin/localrouter-claude \
-  -p 'Say hello' --model sonnet --output-format json
+- **Keep it personal.** Run it for your own tools. Don't share the endpoint, put it on the internet
+  or offer it to other people. For products or multi-user services, use each provider's **API keys**,
+  which is the supported route.
+- **Multiple accounts means accounts you hold**, such as a personal and a work subscription. It is
+  not a way to stack plans and go past their limits. The reserve and overage guards exist to keep
+  usage *under* the limits.
+- **The defaults back this up:** it binds loopback only, a token is required for anything wider,
+  browser-originated requests are refused, and agy ships disabled.
+
+## Design decisions
+
+The interesting part of this project is its judgment calls rather than the plumbing.
+[`docs/design-notes.md`](docs/design-notes.md) records each decision and its trade-off. A few of them:
+
+- **Run the CLI, never borrow its token.** That keeps LocalRouter on the right side of every
+  provider's line, at the cost of a process per request.
+- **Score accounts by the window that will run out first** (max of five-hour and weekly use), and
+  fall back to least-recently-used, *saying so*, when readings are missing.
+- **Fail over only before the first token.** A half-streamed answer is reported, never stitched to a
+  second one from another account.
+- **Refresh a stale "blocked" reading with the router's own one-line probe.** A caller's prompt is
+  never used to test an account.
+- **Validate structured output in the gateway**, because "the model was told to return JSON" is not
+  a guarantee.
+- **Keep the dashboard on its own origin** with no credentials, no database access and a strict CSP.
+
+## Dashboard
+
+<p align="center">
+  <img src="docs/images/dashboard-dark.png" width="49%" alt="Dashboard in dark mode" />
+  <img src="docs/images/routing.png" width="49%" alt="Routing and priority settings with a live preview" />
+</p>
+
+The [public demo](https://nikhil1231.github.io/localrouter/) runs the real dashboard code
+unmodified on GitHub Pages:
+
+- Its data is synthetic but recorded **from the real backend**. `scripts/demo_fixtures.py` seeds a
+  throwaway database and saves what the API returns, so the demo always matches the real format.
+- The Routing page previews policies with a JavaScript port of the router.
+  [A test](tests/test_demo_router.mjs) checks the port against the Python router on every recorded
+  case.
+
+## Project layout
+
 ```
-
-All Claude arguments are forwarded unchanged to `~/.local/bin/claude` (override with
-`LOCALROUTER_CLAUDE_BINARY`). The working directory, stdin, stderr, native stdout and exit code
-are preserved. The bridge chooses `CLAUDE_CONFIG_DIR` through the running service and removes
-inherited API keys, OAuth overrides and alternative-provider settings. `LOCALROUTER_URL` defaults
-to `http://127.0.0.1:8787`; `LOCALROUTER_TOKEN` supports token-authenticated services.
-
-`LOCALROUTER_ACCOUNT` optionally selects an enabled account ID for a new conversation (`auto`
-is the default). A resumed conversation cannot change accounts. `LOCALROUTER_SELECTION_FILE`
-optionally receives a private JSON file with the selected account ID and routing reason, or a
-startup error. Native stdout stays unchanged; the metadata contains no credentials or profile paths.
-Widget uses these options with `LOCALROUTER_PROJECT=widget`.
-
-Configure each account's `cli_config_dir` as its **host** profile path when the service runs in
-Docker; `config_dir` remains the service/container path. These must refer to the same login.
-`GET /cli/accounts` exposes paths, never credentials. `POST /cli/runs` selects an account;
-`/cli/runs/{id}/result`, `/quota` and `/close` record metadata only. These routes use the same
-access controls as the chat API.
-
-Native JSON results are counted per turn, including multiple turns in a persistent stream-json
-process. Quota observations come from stream-json rate-limit events. Plain-text/interactive output
-passes through but has no token telemetry. Headless resume requires an explicit UUID, rather than
-`--continue` or a session picker. Sessions and forks remain pinned to their original profile;
-legacy sessions are found under the host profiles' `projects/*/<uuid>.jsonl`. An unavailable
-session account fails explicitly. The bridge never replays tool-using turns on another account.
-
-Processes remain owned and limited by their caller; they do not consume the chat API's process
-semaphore or inherit its three-minute timeout. Agent retains its own two-process live pool and
-run timeouts. Its cancellation stops the entire process group, including MCP children. No prompt,
-response or tool output goes to the control plane. Failed telemetry delivery is queued privately
-under `~/.local/state/localrouter/reports` (override `LOCALROUTER_REPORT_DIR`) and replayed on the
-next invocation; result sequence numbers prevent duplicate accounting.
-
-For isolated commands, `bin/localrouter-exec --project my-agent --model opus --credential-copy DIR
---minimum-ttl SECONDS -- docker run ... claude ...` selects centrally, copies only an access
-credential into DIR and observes the command's JSON stdout. Profiles with tokens expiring before
-the minimum TTL are excluded. Refresh credentials never enter the brain container. Agent uses
-this for errands, keeping its existing private credential mount, internal network, egress proxy
-and cleanup. The host wrapper makes all LocalRouter requests; no new brain network access is needed.
-
-Agent defaults `AGENT_CLAUDE` and `AGENT_LOCALROUTER_EXEC` to the sibling checkout's bridge
-executables. All its calls are attributed to `my-agent`, visible at
-`/admin/usage?project=my-agent&by=project,model,account&format=table`.
-
-### Native Codex host bridge
-
-`bin/localrouter-codex exec --json ...` selects a Codex subscription through the same host control
-plane and forwards the native arguments, stdin, output, working directory and exit status. Configure
-the Codex account's `cli_config_dir` with its host profile path, just as for Claude. Subscription
-authentication uses `CODEX_HOME`; inherited OpenAI API keys and Codex provider overrides are removed.
-`LOCALROUTER_CODEX_BINARY` can override the executable. Account selection, priority reserves,
-private selection metadata, durable usage reports and cancellation work as on the Claude bridge.
-Codex's native turn usage separates cached input from uncached input; prompts and tool data never
-go to the control plane. Explicit `exec resume SESSION_UUID --json ...` remains pinned to its provider
-and account; the bridge does not copy native sessions between providers.
-
-The caller owns the host process's tool, MCP and sandbox settings. Agent uses this bridge with
-native execution tools disabled, its permission-checked file/shell MCP adapter, and the same approved
-MCP services as its Claude agent. The HTTP text and exec interfaces remain unchanged.
+src/localrouter/
+  app.py            OpenRouter-compatible HTTP API, admin and telemetry endpoints
+  service.py        Admission control, conversations, failover, quota probes
+  routing.py        Account selection: pressure scores, reserves, affinity
+  claude.py codex.py agy.py   One adapter per CLI: argv, isolation, event parsing
+  structured.py     response_format → native constraint or prompt, then jsonschema validation
+  cli_bridge.py     Stdlib-only host bridges (localrouter-claude / -codex / -exec)
+  dashboard.py      Separate-origin dashboard server (Cloudflare Access or --local)
+  web/              Dashboard frontend: vanilla JS modules + Chart.js, no build step
+demo/               Static demo: fetch shim, router port, recorded fixtures
+docs/               Guide, design notes, screenshots
+```
 
 ## Development
 
 ```bash
-uv run pytest -q
-uv run ruff check src tests
-uv run ruff format --check src tests
+export TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/postgres   # may CREATE DATABASE
+uv run pytest -q                 # ~200 tests, each on a throwaway database
+node --test tests/*.mjs          # dashboard data logic + router-port parity
+uv run ruff check . && uv run ruff format --check .
+python3 scripts/build_demo.py site && python3 -m http.server -d site   # the demo, locally
 ```
 
-Tests use fake adapters and small local subprocesses. Live verification separately confirmed a two-turn Claude session and a token-free streamed request from a Docker container using the OpenRouter request format. CLI feature availability beyond text chats remains explicit; this is not full OpenRouter feature parity.
+Tests use fake adapters and small local subprocesses, so they need no subscription. CI runs all of
+the above, plus a Docker build, on every push.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerability.
+
+## License
+
+[MIT](LICENSE) © 2026 Nikhil Kunde. Chart.js is bundled under its
+[MIT license](src/localrouter/web/vendor/Chart.js-LICENSE.md). LocalRouter is an independent project,
+not affiliated with or endorsed by Anthropic, OpenAI, Google or OpenRouter.

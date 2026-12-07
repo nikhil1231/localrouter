@@ -1,0 +1,73 @@
+# LocalRouter with its Postgres, on your own machine.
+#   docker compose up -d --build
+#   curl http://127.0.0.1:8787/api/v1/models
+#
+# Your CLI logins are mounted read-write so token refreshes reach both the host and the container.
+# The API is published on loopback only. See docker/localrouter.toml for accounts and models.
+name: localrouter
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: localrouter
+      POSTGRES_PASSWORD: localrouter   # reachable only on the internal network below
+      POSTGRES_DB: localrouter
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U localrouter"]
+      interval: 5s
+      retries: 10
+
+  localrouter:
+    build: .
+    restart: unless-stopped
+    user: "${UID:-1000}:${GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    pids_limit: 256
+    tmpfs: ["/tmp:uid=${UID:-1000},gid=${GID:-1000},mode=1777,size=256m"]
+    environment:
+      DATABASE_URL: postgresql://localrouter:localrouter@postgres:5432/localrouter
+    ports: ["127.0.0.1:${LOCALROUTER_PORT:-8787}:8787"]
+    volumes:
+      - ./docker/localrouter.toml:/app/localrouter.toml:ro
+      - ./.localrouter/docker-state:/data
+      - ${HOME}/.claude:/accounts/claude
+      - ${HOME}/.codex:/accounts/codex
+    networks: [localrouter, db]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+
+  # Optional: the dashboard behind Cloudflare Access (docker compose --profile dashboard up -d).
+  # For a dashboard on this machine only, run `uv run localrouter dashboard --local` instead.
+  dashboard:
+    profiles: [dashboard]
+    build: .
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: ["localrouter", "dashboard", "--host", "0.0.0.0", "--port", "8788"]
+    environment:
+      DASHBOARD_ROUTER_URL: http://localrouter:8787
+      DASHBOARD_ACCESS_TEAM: ${DASHBOARD_ACCESS_TEAM:-}   # <team>.cloudflareaccess.com
+      DASHBOARD_ACCESS_AUD: ${DASHBOARD_ACCESS_AUD:-}     # the Access application audience tag
+    networks: [localrouter]
+    depends_on: [localrouter]
+
+networks:
+  localrouter:
+    ipam: {config: [{subnet: 10.231.87.0/24}]}
+  db:
+    internal: true
+
+volumes:
+  pgdata:

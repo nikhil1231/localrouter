@@ -47,6 +47,27 @@ def test_dashboard_refuses_missing_access_configuration():
         create_dashboard_app(team="", audience="")
     with pytest.raises(ValueError):
         AccessValidator("attacker.example/keys", "aud")
+    with pytest.raises(ValueError):
+        create_dashboard_app(local=True, extra_script="http://insecure.example/w.js")
+
+
+def test_local_dashboard_has_no_sign_in_and_answers_only_loopback():
+    source = SimpleNamespace(snapshot=lambda days: {"rows": [], "accounts": []})
+    app = create_dashboard_app(local=True, source=source)
+    with TestClient(app) as remote:
+        assert remote.get("/healthz").status_code == 200
+        assert remote.get("/").status_code == 403
+        assert remote.get("/api/usage").status_code == 403
+    with TestClient(app, client=("127.0.0.1", 50000)) as local:
+        page = local.get("/")
+        assert page.status_code == 200
+        assert "Local only" in page.text and "Sign out" not in page.text
+        assert "<!--" not in page.text.split("<body>")[0].split("<title>")[1]
+        csp = page.headers["Content-Security-Policy"]
+        assert "script-src 'self';" in csp and "frame-src 'none';" in csp
+        assert local.get("/api/usage").status_code == 200
+    with TestClient(app, client=("::ffff:127.0.0.1", 50000)) as mapped:
+        assert mapped.get("/").status_code == 200
 
 
 def test_dashboard_is_a_read_only_origin_with_a_fixed_stats_source():
@@ -63,6 +84,7 @@ def test_dashboard_is_a_read_only_origin_with_a_fixed_stats_source():
         audience="aud",
         source=source,
         validator=SimpleNamespace(check=lambda token: token == "signed-test"),
+        extra_script="https://widgets.example/widget.js",
     )
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
@@ -72,8 +94,10 @@ def test_dashboard_is_a_read_only_origin_with_a_fixed_stats_source():
         page = client.get("/", headers=headers)
         assert page.status_code == 200 and "Token activity" in page.text
         csp = page.headers["Content-Security-Policy"]
-        assert "script-src 'self' https://widgets.example.com;" in csp
-        assert "frame-src https://widgets.example.com;" in csp
+        assert "script-src 'self' https://widgets.example;" in csp
+        assert "frame-src https://widgets.example;" in csp
+        assert '<script src="https://widgets.example/widget.js" defer>' in page.text
+        assert "Protected by Cloudflare Access" in page.text and "Sign out" in page.text
         assert "frame-ancestors 'none'" in csp
         assert page.headers["Cache-Control"] == "no-store"
         for path in (

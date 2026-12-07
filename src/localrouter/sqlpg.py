@@ -1,6 +1,6 @@
-"""sqlpg: a sqlite3-shaped connection to Postgres, for apps moved from SQLite (infra docs/postgres-migration-plan.md).
+"""sqlpg: a sqlite3-shaped connection to Postgres, for apps moved from SQLite.
 
-Canonical copy: the shared sqlpg.py. Apps vendor this file unchanged; fix bugs here and copy it again.
+A small helper vendored unchanged across several of the author's apps.
 
 What it keeps from sqlite3, so an app's queries change little:
   - `?` placeholders, and `:name` ones with dict parameters, translated to psycopg's %s / %(name)s

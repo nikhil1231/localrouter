@@ -32,9 +32,9 @@ const date = (time, options = {}) =>
     month: "short",
     ...options,
   }).format(new Date(time * 1000));
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone.split("/").pop().replace(/_/g, " ");
 const localTime = (time) =>
   new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/London",
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
@@ -54,7 +54,7 @@ const niceModel = (model) =>
     .replaceAll("-", " ");
 const niceAccount = (id) =>
   id?.startsWith("claude-")
-    ? `Claude ${id.slice(7).toUpperCase()}`
+    ? `Claude ${id.length <= 9 ? id.slice(7).toUpperCase() : id[7].toUpperCase() + id.slice(8)}`
     : id === "codex"
       ? "Codex"
       : id === "agy"
@@ -588,7 +588,7 @@ async function load() {
     $("connection").innerHTML = "<i></i>Up to date";
     $("connection").dataset.state = "live";
     $("updated").textContent =
-      `Updated ${localTime(snapshot.generated_at)} · London`;
+      `Updated ${localTime(snapshot.generated_at)} · ${zone}`;
     render();
     $("announcements").textContent =
       `Usage updated. ${full(totals(state.rows).requests)} requests in this view.`;

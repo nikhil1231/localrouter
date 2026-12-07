@@ -68,7 +68,7 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":100,"cached_in
         "-m",
         "test",
         "-c",
-        'mcp_servers.my-agent={command="python3",args=["-m","my-agent.agent_tools"]}',
+        'mcp_servers.my_agent={command="python3",args=["-m","my_agent.tools"]}',
         "-",
     ]
     result = subprocess.run(

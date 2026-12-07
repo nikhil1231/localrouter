@@ -1,0 +1,1099 @@
+[
+ {
+  "provider": "claude",
+  "now": 1796662440.0872633,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "balanced",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "claude-personal",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-personal",
+      "window": "five_hour",
+      "used": 63.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5206566,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-personal",
+      "window": "seven_day",
+      "used": 71.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5273757,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 71.0,
+    "stale_block": false,
+    "last_used": 1796662439.5288944
+   },
+   {
+    "id": "claude-work",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-work",
+      "window": "five_hour",
+      "used": 22.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5317655,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-work",
+      "window": "seven_day",
+      "used": 38.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5332391,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 38.0,
+    "stale_block": false,
+    "last_used": 1796662439.5347028
+   }
+  ],
+  "normal": {
+   "account": "claude-work",
+   "reason": "lowest_observed_usage",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  },
+  "priority": {
+   "account": "claude-work",
+   "reason": "lowest_observed_usage",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  }
+ },
+ {
+  "provider": "codex",
+  "now": 1796662440.0899763,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "balanced",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "codex",
+    "status": "unknown",
+    "detail": "Missing or stale quota observations",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [],
+    "complete": false,
+    "normal": true,
+    "priority": true,
+    "score": null,
+    "stale_block": false,
+    "last_used": 0
+   }
+  ],
+  "normal": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  },
+  "priority": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  }
+ },
+ {
+  "provider": "claude",
+  "now": 1796662440.093297,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "five_hour",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "claude-personal",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-personal",
+      "window": "five_hour",
+      "used": 63.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5206566,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-personal",
+      "window": "seven_day",
+      "used": 71.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5273757,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 63.0,
+    "stale_block": false,
+    "last_used": 1796662439.5288944
+   },
+   {
+    "id": "claude-work",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-work",
+      "window": "five_hour",
+      "used": 22.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5317655,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-work",
+      "window": "seven_day",
+      "used": 38.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5332391,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 22.0,
+    "stale_block": false,
+    "last_used": 1796662439.5347028
+   }
+  ],
+  "normal": {
+   "account": "claude-work",
+   "reason": "lowest_five_hour_usage",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  },
+  "priority": {
+   "account": "claude-work",
+   "reason": "lowest_five_hour_usage",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  }
+ },
+ {
+  "provider": "codex",
+  "now": 1796662440.0958862,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "five_hour",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "codex",
+    "status": "unknown",
+    "detail": "Missing or stale quota observations",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [],
+    "complete": false,
+    "normal": true,
+    "priority": true,
+    "score": null,
+    "stale_block": false,
+    "last_used": 0
+   }
+  ],
+  "normal": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  },
+  "priority": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  }
+ },
+ {
+  "provider": "claude",
+  "now": 1796662440.099454,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "weekly",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "claude-personal",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-personal",
+      "window": "five_hour",
+      "used": 63.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5206566,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-personal",
+      "window": "seven_day",
+      "used": 71.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5273757,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 71.0,
+    "stale_block": false,
+    "last_used": 1796662439.5288944
+   },
+   {
+    "id": "claude-work",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-work",
+      "window": "five_hour",
+      "used": 22.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5317655,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-work",
+      "window": "seven_day",
+      "used": 38.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5332391,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 38.0,
+    "stale_block": false,
+    "last_used": 1796662439.5347028
+   }
+  ],
+  "normal": {
+   "account": "claude-work",
+   "reason": "lowest_weekly_usage",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  },
+  "priority": {
+   "account": "claude-work",
+   "reason": "lowest_weekly_usage",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  }
+ },
+ {
+  "provider": "codex",
+  "now": 1796662440.1021717,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "weekly",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "codex",
+    "status": "unknown",
+    "detail": "Missing or stale quota observations",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [],
+    "complete": false,
+    "normal": true,
+    "priority": true,
+    "score": null,
+    "stale_block": false,
+    "last_used": 0
+   }
+  ],
+  "normal": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  },
+  "priority": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  }
+ },
+ {
+  "provider": "claude",
+  "now": 1796662440.105509,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "custom",
+   "five_hour_weight": 0.8,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "claude-personal",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-personal",
+      "window": "five_hour",
+      "used": 63.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5206566,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-personal",
+      "window": "seven_day",
+      "used": 71.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5273757,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 64.60000000000001,
+    "stale_block": false,
+    "last_used": 1796662439.5288944
+   },
+   {
+    "id": "claude-work",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-work",
+      "window": "five_hour",
+      "used": 22.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5317655,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-work",
+      "window": "seven_day",
+      "used": 38.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5332391,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 25.2,
+    "stale_block": false,
+    "last_used": 1796662439.5347028
+   }
+  ],
+  "normal": {
+   "account": "claude-work",
+   "reason": "lowest_custom_usage",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  },
+  "priority": {
+   "account": "claude-work",
+   "reason": "lowest_custom_usage",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  }
+ },
+ {
+  "provider": "codex",
+  "now": 1796662440.1082168,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "custom",
+   "five_hour_weight": 0.8,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "codex",
+    "status": "unknown",
+    "detail": "Missing or stale quota observations",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [],
+    "complete": false,
+    "normal": true,
+    "priority": true,
+    "score": null,
+    "stale_block": false,
+    "last_used": 0
+   }
+  ],
+  "normal": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  },
+  "priority": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  }
+ },
+ {
+  "provider": "claude",
+  "now": 1796662440.111628,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "least_recently_used",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "claude-personal",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-personal",
+      "window": "five_hour",
+      "used": 63.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5206566,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-personal",
+      "window": "seven_day",
+      "used": 71.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5273757,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": null,
+    "stale_block": false,
+    "last_used": 1796662439.5288944
+   },
+   {
+    "id": "claude-work",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-work",
+      "window": "five_hour",
+      "used": 22.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5317655,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-work",
+      "window": "seven_day",
+      "used": 38.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5332391,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": null,
+    "stale_block": false,
+    "last_used": 1796662439.5347028
+   }
+  ],
+  "normal": {
+   "account": "claude-personal",
+   "reason": "least_recently_used",
+   "ranking": [
+    "claude-personal",
+    "claude-work"
+   ]
+  },
+  "priority": {
+   "account": "claude-personal",
+   "reason": "least_recently_used",
+   "ranking": [
+    "claude-personal",
+    "claude-work"
+   ]
+  }
+ },
+ {
+  "provider": "codex",
+  "now": 1796662440.1145127,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "least_recently_used",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "codex",
+    "status": "unknown",
+    "detail": "Missing or stale quota observations",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [],
+    "complete": false,
+    "normal": true,
+    "priority": true,
+    "score": null,
+    "stale_block": false,
+    "last_used": 0
+   }
+  ],
+  "normal": {
+   "account": "codex",
+   "reason": "least_recently_used",
+   "ranking": [
+    "codex"
+   ]
+  },
+  "priority": {
+   "account": "codex",
+   "reason": "least_recently_used",
+   "ranking": [
+    "codex"
+   ]
+  }
+ },
+ {
+  "provider": "claude",
+  "now": 1796662440.1183562,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 40.0,
+   "seven_day_reserve": 30.0,
+   "mode": "balanced",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "claude-personal",
+    "status": "reserved",
+    "detail": "Remaining allowance reserved for priority requests: five_hour at 63% until 2026-12-07 19:08 UTC; seven_day at 71% until 2026-12-10 21:53 UTC",
+    "retry_after": 277182.0214653015,
+    "normal_retry_after": 277182.0214653015,
+    "quota": [
+     {
+      "account": "claude-personal",
+      "window": "five_hour",
+      "used": 63.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5206566,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-personal",
+      "window": "seven_day",
+      "used": 71.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5273757,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": false,
+    "priority": true,
+    "score": 71.0,
+    "stale_block": false,
+    "last_used": 1796662439.5288944
+   },
+   {
+    "id": "claude-work",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-work",
+      "window": "five_hour",
+      "used": 22.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5317655,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-work",
+      "window": "seven_day",
+      "used": 38.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5332391,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 38.0,
+    "stale_block": false,
+    "last_used": 1796662439.5347028
+   }
+  ],
+  "normal": {
+   "account": "claude-work",
+   "reason": "lowest_observed_usage",
+   "ranking": [
+    "claude-work"
+   ]
+  },
+  "priority": {
+   "account": "claude-work",
+   "reason": "lowest_observed_usage",
+   "ranking": [
+    "claude-work"
+   ]
+  }
+ },
+ {
+  "provider": "codex",
+  "now": 1796662440.122403,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 40.0,
+   "seven_day_reserve": 30.0,
+   "mode": "balanced",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "codex",
+    "status": "unknown",
+    "detail": "Missing or stale quota observations",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [],
+    "complete": false,
+    "normal": true,
+    "priority": true,
+    "score": null,
+    "stale_block": false,
+    "last_used": 0
+   }
+  ],
+  "normal": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  },
+  "priority": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  }
+ },
+ {
+  "provider": "claude",
+  "now": 1796662440.1273804,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 80.0,
+   "seven_day_reserve": 70.0,
+   "mode": "balanced",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "claude-personal",
+    "status": "reserved",
+    "detail": "Remaining allowance reserved for priority requests: five_hour at 63% until 2026-12-07 19:08 UTC; seven_day at 71% until 2026-12-10 21:53 UTC",
+    "retry_after": 277182.0130317211,
+    "normal_retry_after": 277182.0130317211,
+    "quota": [
+     {
+      "account": "claude-personal",
+      "window": "five_hour",
+      "used": 63.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5206566,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-personal",
+      "window": "seven_day",
+      "used": 71.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5273757,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": false,
+    "priority": true,
+    "score": 71.0,
+    "stale_block": false,
+    "last_used": 1796662439.5288944
+   },
+   {
+    "id": "claude-work",
+    "status": "reserved",
+    "detail": "Remaining allowance reserved for priority requests: five_hour at 22% until 2026-12-07 19:08 UTC; seven_day at 38% until 2026-12-10 21:53 UTC",
+    "retry_after": 277182.0130317211,
+    "normal_retry_after": 277182.0130317211,
+    "quota": [
+     {
+      "account": "claude-work",
+      "window": "five_hour",
+      "used": 22.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5317655,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-work",
+      "window": "seven_day",
+      "used": 38.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5332391,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": false,
+    "priority": true,
+    "score": 38.0,
+    "stale_block": false,
+    "last_used": 1796662439.5347028
+   }
+  ],
+  "normal": {
+   "account": null,
+   "reason": null,
+   "ranking": []
+  },
+  "priority": {
+   "account": "claude-work",
+   "reason": "lowest_observed_usage_priority_reserve",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  }
+ },
+ {
+  "provider": "codex",
+  "now": 1796662440.1318858,
+  "policy": {
+   "reserve_enabled": true,
+   "five_hour_reserve": 80.0,
+   "seven_day_reserve": 70.0,
+   "mode": "balanced",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "allow"
+  },
+  "accounts": [
+   {
+    "id": "codex",
+    "status": "unknown",
+    "detail": "Missing or stale quota observations",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [],
+    "complete": false,
+    "normal": true,
+    "priority": true,
+    "score": null,
+    "stale_block": false,
+    "last_used": 0
+   }
+  ],
+  "normal": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  },
+  "priority": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  }
+ },
+ {
+  "provider": "claude",
+  "now": 1796662440.137125,
+  "policy": {
+   "reserve_enabled": false,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "balanced",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "block_normal"
+  },
+  "accounts": [
+   {
+    "id": "claude-personal",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-personal",
+      "window": "five_hour",
+      "used": 63.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5206566,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-personal",
+      "window": "seven_day",
+      "used": 71.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5273757,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 71.0,
+    "stale_block": false,
+    "last_used": 1796662439.5288944
+   },
+   {
+    "id": "claude-work",
+    "status": "available",
+    "detail": "Available",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [
+     {
+      "account": "claude-work",
+      "window": "five_hour",
+      "used": 22.0,
+      "resets": 1796670522.137253,
+      "observed": 1796662439.5317655,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     },
+     {
+      "account": "claude-work",
+      "window": "seven_day",
+      "used": 38.0,
+      "resets": 1796939622.137253,
+      "observed": 1796662439.5332391,
+      "source": "claude_rate_limit_event",
+      "fresh": true
+     }
+    ],
+    "complete": true,
+    "normal": true,
+    "priority": true,
+    "score": 38.0,
+    "stale_block": false,
+    "last_used": 1796662439.5347028
+   }
+  ],
+  "normal": {
+   "account": "claude-work",
+   "reason": "lowest_observed_usage",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  },
+  "priority": {
+   "account": "claude-work",
+   "reason": "lowest_observed_usage",
+   "ranking": [
+    "claude-work",
+    "claude-personal"
+   ]
+  }
+ },
+ {
+  "provider": "codex",
+  "now": 1796662440.1413612,
+  "policy": {
+   "reserve_enabled": false,
+   "five_hour_reserve": 10,
+   "seven_day_reserve": 10,
+   "mode": "balanced",
+   "five_hour_weight": 0.5,
+   "unknown_quota": "block_normal"
+  },
+  "accounts": [
+   {
+    "id": "codex",
+    "status": "unknown",
+    "detail": "Missing or stale quota observations",
+    "retry_after": null,
+    "normal_retry_after": null,
+    "quota": [],
+    "complete": false,
+    "normal": false,
+    "priority": true,
+    "score": null,
+    "stale_block": false,
+    "last_used": 0
+   }
+  ],
+  "normal": {
+   "account": null,
+   "reason": null,
+   "ranking": []
+  },
+  "priority": {
+   "account": "codex",
+   "reason": "least_recently_used_quota_unknown",
+   "ranking": [
+    "codex"
+   ]
+  }
+ }
+]

@@ -19,7 +19,7 @@ async def read(request: Request):
     return {
         "policy": service.router.policy.model_dump(),
         "defaults": service.settings.routing.model_dump(),
-        "providers": sorted({a.provider for a in service.settings.accounts}),
+        "providers": sorted({a.provider for a in service.settings.accounts if a.enabled}),
     }
 
 

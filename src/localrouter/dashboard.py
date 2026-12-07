@@ -1,6 +1,10 @@
-"""Access-protected web origin with narrowly scoped routing controls."""
+"""Dashboard web origin with narrowly scoped routing controls.
+
+Two ways to run it: behind Cloudflare Access (every request carries a verified Access JWT), or
+`local` mode, which has no sign-in and therefore only answers loopback clients."""
 
 import asyncio
+import html
 import json
 import os
 import re
@@ -8,18 +12,18 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import jwt
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from .config import RoutingPolicy
 from .routing_routes import PreviewRequest
 
 WEB = Path(__file__).with_name("web")
-WIDGET = "https://widgets.example.com"  # the Widget button (script) and its panel (frame)
 ASSETS = {
     "app.js": "application/javascript",
     "data.mjs": "application/javascript",
@@ -105,9 +109,10 @@ class StatsSource:
 
 
 class UpdateChannel:
-    """The button's line to the host. The dashboard has no Docker or systemd access, so it drops
-    `request` in a directory it shares with the host; the host's infra-localrouter-update.path starts
-    bin/localrouter-update, which deploys the latest main and keeps `status.json` current there."""
+    """The Update button's line to the host. The dashboard has no Docker or systemd access, so it
+    drops `request` in a directory it shares with the host. A host-side watcher (for example a
+    systemd path unit) deploys the latest main and keeps `status.json` current there. Optional:
+    without DASHBOARD_UPDATE_DIR the button is hidden."""
 
     STATES = {"running", "done", "current", "failed"}
     LOG_LINES, STALE_SECS = 30, 35 * 60
@@ -158,29 +163,83 @@ class UpdateChannel:
         return True
 
 
+def extra_script_origin(url):
+    """An optional extra script (a site-wide widget) must be an absolute https URL."""
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.query or parsed.fragment:
+        raise ValueError("DASHBOARD_EXTRA_SCRIPT must be an https URL without query or fragment")
+    return f"https://{parsed.netloc}"
+
+
+def render_page(name, *, access, extra_script):
+    page = (WEB / name).read_text()
+    label = "Protected by Cloudflare Access" if access else "Local only · loopback clients"
+    sign_out = '<a href="/cdn-cgi/access/logout" class="sign-out">Sign out</a>' if access else ""
+    script = f'<script src="{html.escape(extra_script)}" defer></script>' if extra_script else ""
+    return (
+        page.replace("<!-- auth-label -->", label)
+        .replace("<!-- sign-out -->", sign_out)
+        .replace("<!-- extra-script -->", script)
+    )
+
+
+def is_loopback(host):
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or bool(
+        address.version == 6 and address.ipv4_mapped and address.ipv4_mapped.is_loopback
+    )
+
+
 def create_dashboard_app(
     *,
-    team,
-    audience,
+    team=None,
+    audience=None,
+    local=False,
     source_url="http://127.0.0.1:8787",
     token=None,
     validator=None,
     source=None,
     update_dir=None,
+    extra_script=None,
 ):
-    validator = validator or AccessValidator(team, audience)
+    if validator is None and not local:
+        validator = AccessValidator(team or "", audience or "")
     source = source or StatsSource(source_url, token)
     updates = UpdateChannel(update_dir) if update_dir else None
+    extra = extra_script_origin(extra_script) if extra_script else ""
+    pages = {
+        name: render_page(name, access=validator is not None, extra_script=extra_script)
+        for name in ("index.html", "routing.html")
+    }
+    scripts = f"'self' {extra}" if extra else "'self'"
+    frames = extra or "'none'"
+    csp = (
+        f"default-src 'self'; script-src {scripts}; "
+        "style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; "
+        f"frame-src {frames}; font-src 'self'; "
+        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
-        if request.url.path != "/healthz" and not await asyncio.to_thread(
-            validator.check, request.headers.get("Cf-Access-Jwt-Assertion", "")
-        ):
-            return JSONResponse(
-                {"error": "Sign in through Cloudflare Access to view this dashboard."}, 403
-            )
+        if request.url.path != "/healthz":
+            if validator is None:
+                # No sign-in in local mode, so the network is the boundary.
+                if not is_loopback((request.client or ("", 0))[0]):
+                    return JSONResponse(
+                        {"error": "This dashboard runs in local mode: loopback clients only."},
+                        403,
+                    )
+            elif not await asyncio.to_thread(
+                validator.check, request.headers.get("Cf-Access-Jwt-Assertion", "")
+            ):
+                return JSONResponse(
+                    {"error": "Sign in through Cloudflare Access to view this dashboard."}, 403
+                )
         response = await call_next(request)
         response.headers.update(
             {
@@ -188,10 +247,7 @@ def create_dashboard_app(
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "same-origin",
                 "X-Frame-Options": "DENY",
-                "Content-Security-Policy": f"default-src 'self'; script-src 'self' {WIDGET}; "
-                f"style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; "
-                f"frame-src {WIDGET}; font-src 'self'; "
-                "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+                "Content-Security-Policy": csp,
             }
         )
         return response
@@ -202,11 +258,11 @@ def create_dashboard_app(
 
     @app.get("/")
     async def index():
-        return FileResponse(WEB / "index.html", media_type="text/html")
+        return HTMLResponse(pages["index.html"])
 
     @app.get("/routing")
     async def routing_page():
-        return FileResponse(WEB / "routing.html", media_type="text/html")
+        return HTMLResponse(pages["routing.html"])
 
     @app.get("/assets/{asset:path}")
     async def asset(asset: str):

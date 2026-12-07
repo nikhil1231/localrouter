@@ -1,0 +1,87 @@
+# LocalRouter configuration: a documented example. Copy it to localrouter.toml and edit.
+# `localrouter init` writes a smaller starting point.
+#
+# Relative paths resolve against this file's directory. `~` is expanded.
+
+state_dir = ".localrouter"          # private state: the API token and per-account scratch space
+default_model = "anthropic/claude-sonnet-5.5"
+
+# "token": callers send `Authorization: Bearer <token>` (stored in <state_dir>/token by `init`).
+# "local": no token. Only loopback and the private container networks below may connect, browser
+#          origins are refused, and the server refuses to bind anything else.
+auth_mode = "token"
+# trusted_networks = ["10.231.87.0/24"]   # explicit private networks only (used by docker-compose)
+
+# Admission control. Each request runs one CLI process (about 150 to 270 MB each).
+concurrency = 2          # running requests across all callers
+# app_concurrency = 1    # running requests per calling app (X-LocalRouter-Project header)
+max_queue = 8            # waiting requests per app
+queue_timeout = 30       # seconds a request may wait for a slot
+request_timeout = 180    # seconds a CLI run may take
+
+# Model discovery: every few minutes each enabled account reports the models it can serve, and
+# they are listed under the provider's prefix (anthropic/..., codex/..., agy/...).
+discover_models = true
+model_refresh_interval = 300
+
+# Quota-aware routing. These are the defaults; the dashboard's Routing page can change them live.
+[routing]
+reserve_enabled = true       # keep the last slice of each window for priority requests
+five_hour_reserve = 10       # percent of the five-hour window
+seven_day_reserve = 10       # percent of the weekly window
+mode = "balanced"            # balanced | five_hour | weekly | custom | least_recently_used
+five_hour_weight = 0.5       # custom mode only
+unknown_quota = "allow"      # allow | block_normal
+
+# ── Accounts ─────────────────────────────────────────────────────────────────────────────────
+# Each account is one CLI profile you are signed in to yourself. LocalRouter never reads the
+# credentials: it runs the official CLI with that profile directory.
+
+[[accounts]]
+id = "claude-personal"
+provider = "claude"
+config_dir = "~/.claude"            # `claude auth login`
+enabled = true
+
+# A second Claude subscription you hold (for example, a work organization), in its own profile:
+#   CLAUDE_CONFIG_DIR=.localrouter/accounts/claude-work claude auth login --claudeai
+[[accounts]]
+id = "claude-work"
+provider = "claude"
+config_dir = ".localrouter/accounts/claude-work"
+enabled = false
+
+[[accounts]]
+id = "codex"
+provider = "codex"
+config_dir = "~/.codex"             # `codex login` with your ChatGPT plan
+enabled = false
+
+# Experimental, off by default. Antigravity's terms bar using its harness as a "raw model proxy"
+# for an external inference backend, so read the README's terms section before enabling it.
+# config_dir is the HOME agy sees; it needs .gemini/antigravity-cli/antigravity-oauth-token.
+[[accounts]]
+id = "agy"
+provider = "agy"
+config_dir = ".localrouter/accounts/agy"
+enabled = false
+
+# ── Models ───────────────────────────────────────────────────────────────────────────────────
+# Fixed aliases. Discovered models are added to these automatically.
+
+[[models]]
+id = "anthropic/claude-sonnet-5.5"
+provider = "claude"
+cli_model = "claude-sonnet-5-5"
+context_length = 1000000
+
+[[models]]
+id = "anthropic/claude-opus-5.5"
+provider = "claude"
+cli_model = "claude-opus-5-5"
+context_length = 1000000
+
+[[models]]
+id = "claude/haiku"
+provider = "claude"
+cli_model = "haiku"

@@ -4,4 +4,5 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .localrouter/
-localrouter.toml
+/localrouter.toml
+site/

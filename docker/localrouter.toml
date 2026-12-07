@@ -1,0 +1,29 @@
+# The configuration docker-compose.yml mounts at /app/localrouter.toml (container paths).
+state_dir = "/data"
+auth_mode = "local"     # no token: only loopback and the compose network may connect
+trusted_networks = ["10.231.87.0/24"]   # the `localrouter` network's fixed subnet in compose
+default_model = "anthropic/claude-sonnet-5.5"
+concurrency = 2
+request_timeout = 180
+
+[[accounts]]
+id = "claude"
+provider = "claude"
+config_dir = "/accounts/claude"
+enabled = true
+
+[[accounts]]
+id = "codex"
+provider = "codex"
+config_dir = "/accounts/codex"
+enabled = false        # set true after `codex login` on the host
+
+[[models]]
+id = "anthropic/claude-sonnet-5.5"
+provider = "claude"
+cli_model = "claude-sonnet-5-5"
+
+[[models]]
+id = "claude/haiku"
+provider = "claude"
+cli_model = "haiku"

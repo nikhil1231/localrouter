@@ -1,0 +1,22 @@
+{
+ "policy": {
+  "reserve_enabled": true,
+  "five_hour_reserve": 10,
+  "seven_day_reserve": 10,
+  "mode": "balanced",
+  "five_hour_weight": 0.5,
+  "unknown_quota": "allow"
+ },
+ "defaults": {
+  "reserve_enabled": true,
+  "five_hour_reserve": 10,
+  "seven_day_reserve": 10,
+  "mode": "balanced",
+  "five_hour_weight": 0.5,
+  "unknown_quota": "allow"
+ },
+ "providers": [
+  "claude",
+  "codex"
+ ]
+}

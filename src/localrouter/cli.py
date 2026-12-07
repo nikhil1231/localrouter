@@ -15,7 +15,8 @@ from .config import load_settings
 from .errors import GatewayError
 from .listeners import listeners
 
-TEMPLATE = """# Account directories are independent; no credentials are copied by init.
+TEMPLATE = """# LocalRouter configuration. See localrouter.example.toml for every option.
+# Account directories are independent; no credentials are copied by init.
 state_dir = ".localrouter"
 auth_mode = "local"
 default_model = "anthropic/claude-sonnet-5.5"
@@ -43,6 +44,8 @@ provider = "codex"
 config_dir = "~/.codex"
 enabled = false
 
+# Experimental, off by default: Antigravity's terms bar using its harness as a "raw model proxy"
+# for an external inference backend. Read the README's terms section before enabling it.
 [[accounts]]
 id = "agy"
 provider = "agy"
@@ -127,21 +130,31 @@ def main():
     )
     sub.add_parser("status", help="Show the configuration location and configured accounts")
     dashboard = sub.add_parser(
-        "dashboard", help="Serve the Cloudflare Access protected usage dashboard"
+        "dashboard",
+        help="Serve the usage dashboard (behind Cloudflare Access, or --local for loopback only)",
     )
     dashboard.add_argument("--host", default="127.0.0.1")
     dashboard.add_argument("--port", type=int, default=8788)
+    dashboard.add_argument(
+        "--local",
+        action="store_true",
+        help="No sign-in; bind and answer loopback only (for a dashboard on your own machine)",
+    )
     args = parser.parse_args()
     try:
         if args.command == "dashboard":
-            from .dashboard import create_dashboard_app
+            from .dashboard import create_dashboard_app, is_loopback
 
+            if args.local and not is_loopback(args.host):
+                raise ValueError("--local dashboards bind loopback only (e.g. 127.0.0.1)")
             app = create_dashboard_app(
                 team=os.environ.get("DASHBOARD_ACCESS_TEAM", ""),
                 audience=os.environ.get("DASHBOARD_ACCESS_AUD", ""),
+                local=args.local,
                 source_url=os.environ.get("DASHBOARD_ROUTER_URL", "http://127.0.0.1:8787"),
                 token=os.environ.get("LOCALROUTER_TOKEN"),
                 update_dir=os.environ.get("DASHBOARD_UPDATE_DIR"),
+                extra_script=os.environ.get("DASHBOARD_EXTRA_SCRIPT") or None,
             )
             uvicorn.run(app, host=args.host, port=args.port, access_log=False, proxy_headers=False)
             return

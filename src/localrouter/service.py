@@ -90,6 +90,11 @@ class Service:
         self.tasks = set()
         self.checks = {}  # account id -> when its last quota check was started
         self.router.on_stale_block = self.check_quota
+        if any(a.enabled and a.provider == "agy" for a in settings.accounts):
+            logger.warning(
+                "agy is enabled (experimental). Antigravity's terms bar using its harness as a raw "
+                "model proxy for an external inference backend; read the README's terms section."
+            )
 
     async def start(self, request, cid=None, key=None, project=None):
         selected = (

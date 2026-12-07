@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="/assets/style.css" />
     <script src="/assets/vendor/chart.umd.js" defer></script>
     <script type="module" src="/assets/app.js"></script>
-    <script src="https://widgets.example.com/widget.js" defer></script>
+    <!-- extra-script -->
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to usage overview</a>
@@ -64,7 +64,7 @@
         <span class="lock-icon" aria-hidden="true">▣</span>
         <div>
           <strong>Private workspace</strong
-          ><span>Protected by Cloudflare Access</span>
+          ><span><!-- auth-label --></span>
         </div>
       </div>
     </aside>
@@ -93,7 +93,7 @@
                 d="M20.5 13.2A8.5 8.5 0 0 1 10.8 3.5a8.5 8.5 0 1 0 9.7 9.7Z"
               />
             </svg></button
-          ><a href="/cdn-cgi/access/logout" class="sign-out">Sign out</a>
+          ><!-- sign-out -->
         </div>
       </header>
       <main id="main" aria-busy="true">

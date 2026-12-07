@@ -1,6 +1,6 @@
 """Stdlib-only CLI bridge: select centrally, execute locally, tee native output unchanged.
 
-Can also supervise an opaque command (the agent's isolated Docker brain). In that mode only an
+Can also supervise an opaque command (for example, an agent's isolated container). In that mode only an
 access credential is copied into the caller's private directory; refresh credentials stay home.
 """
 
