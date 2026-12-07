@@ -155,6 +155,7 @@ def main():
                 token=os.environ.get("LOCALROUTER_TOKEN"),
                 update_dir=os.environ.get("DASHBOARD_UPDATE_DIR"),
                 extra_script=os.environ.get("DASHBOARD_EXTRA_SCRIPT") or None,
+                touch_icon=os.environ.get("DASHBOARD_TOUCH_ICON") or None,
             )
             uvicorn.run(app, host=args.host, port=args.port, access_log=False, proxy_headers=False)
             return

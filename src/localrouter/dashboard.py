@@ -30,6 +30,7 @@ ASSETS = {
     "routing.js": "application/javascript",
     "style.css": "text/css",
     "icon.svg": "image/svg+xml",
+    "icon-180.png": "image/png",
     "vendor/chart.umd.js": "application/javascript",
     "vendor/Chart.js-LICENSE.md": "text/plain",
 }
@@ -171,15 +172,17 @@ def extra_script_origin(url):
     return f"https://{parsed.netloc}"
 
 
-def render_page(name, *, access, extra_script):
+def render_page(name, *, access, extra_script, touch_icon=None):
     page = (WEB / name).read_text()
     label = "Protected by Cloudflare Access" if access else "Local only · loopback clients"
     sign_out = '<a href="/cdn-cgi/access/logout" class="sign-out">Sign out</a>' if access else ""
     script = f'<script src="{html.escape(extra_script)}" defer></script>' if extra_script else ""
+    icon = html.escape(touch_icon or "/assets/icon-180.png")
     return (
         page.replace("<!-- auth-label -->", label)
         .replace("<!-- sign-out -->", sign_out)
         .replace("<!-- extra-script -->", script)
+        .replace("<!-- touch-icon -->", f'<link rel="apple-touch-icon" href="{icon}" />')
     )
 
 
@@ -204,14 +207,19 @@ def create_dashboard_app(
     source=None,
     update_dir=None,
     extra_script=None,
+    touch_icon=None,
 ):
+    if touch_icon:
+        extra_script_origin(touch_icon)  # the same rule: an absolute https URL
     if validator is None and not local:
         validator = AccessValidator(team or "", audience or "")
     source = source or StatsSource(source_url, token)
     updates = UpdateChannel(update_dir) if update_dir else None
     extra = extra_script_origin(extra_script) if extra_script else ""
     pages = {
-        name: render_page(name, access=validator is not None, extra_script=extra_script)
+        name: render_page(
+            name, access=validator is not None, extra_script=extra_script, touch_icon=touch_icon
+        )
         for name in ("index.html", "routing.html")
     }
     scripts = f"'self' {extra}" if extra else "'self'"

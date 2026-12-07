@@ -269,7 +269,8 @@ application audience; in `--local` mode only loopback clients are answered. The 
 Configuration is through `DASHBOARD_ACCESS_TEAM`, `DASHBOARD_ACCESS_AUD`, and
 `DASHBOARD_ROUTER_URL` (default `http://127.0.0.1:8787`). `LOCALROUTER_TOKEN` supports a source in
 token-authenticated mode. Without Access settings the dashboard refuses to start unless `--local`
-is given. `DASHBOARD_EXTRA_SCRIPT` optionally adds one https widget script (allowed in the CSP), and
+is given. `DASHBOARD_EXTRA_SCRIPT` optionally adds one https widget script (allowed in the CSP),
+`DASHBOARD_TOUCH_ICON` overrides the home-screen icon URL, and
 `DASHBOARD_UPDATE_DIR` enables an Update button that asks a host-side watcher to redeploy. All assets,
 including Chart.js 4.6.1 (MIT), are self-hosted; no external scripts, fonts or analytics are loaded.
 

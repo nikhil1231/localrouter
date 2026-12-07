@@ -28,6 +28,9 @@ def page(text):
             "<!-- extra-script -->",
             '<link rel="stylesheet" href="demo.css" />\n    <script src="demo.js"></script>',
         )
+        .replace(
+            "<!-- touch-icon -->", '<link rel="apple-touch-icon" href="assets/icon-180.png" />'
+        )
         .replace('"/assets/', '"assets/')
         .replace('href="/routing"', 'href="routing.html"')
         .replace('href="/#', 'href="index.html#')

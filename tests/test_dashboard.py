@@ -62,6 +62,8 @@ def test_local_dashboard_has_no_sign_in_and_answers_only_loopback():
         page = local.get("/")
         assert page.status_code == 200
         assert "Local only" in page.text and "Sign out" not in page.text
+        assert 'rel="apple-touch-icon" href="/assets/icon-180.png"' in page.text
+        assert local.get("/assets/icon-180.png").headers["content-type"] == "image/png"
         assert "<!--" not in page.text.split("<body>")[0].split("<title>")[1]
         csp = page.headers["Content-Security-Policy"]
         assert "script-src 'self';" in csp and "frame-src 'none';" in csp
@@ -85,6 +87,7 @@ def test_dashboard_is_a_read_only_origin_with_a_fixed_stats_source():
         source=source,
         validator=SimpleNamespace(check=lambda token: token == "signed-test"),
         extra_script="https://widgets.example/widget.js",
+        touch_icon="https://icons.example/app-180.png",
     )
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
@@ -98,6 +101,7 @@ def test_dashboard_is_a_read_only_origin_with_a_fixed_stats_source():
         assert "frame-src https://widgets.example;" in csp
         assert '<script src="https://widgets.example/widget.js" defer>' in page.text
         assert "Protected by Cloudflare Access" in page.text and "Sign out" in page.text
+        assert 'rel="apple-touch-icon" href="https://icons.example/app-180.png"' in page.text
         assert "frame-ancestors 'none'" in csp
         assert page.headers["Cache-Control"] == "no-store"
         for path in (
