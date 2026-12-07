@@ -4,15 +4,14 @@
 
 # LocalRouter
 
-**One OpenRouter-compatible API over the Claude Code, Codex and Antigravity subscriptions you
-already pay for: quota-aware, multi-account and fully self-hosted.**
+An OpenRouter-compatible API that runs requests through the Claude Code, Codex and Antigravity
+CLIs, using subscriptions you're already signed in to.
 
 [![CI](https://github.com/nikhil1231/localrouter/actions/workflows/ci.yml/badge.svg)](https://github.com/nikhil1231/localrouter/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab)
-![FastAPI](https://img.shields.io/badge/FastAPI-async-009688)
 
-[**Live dashboard demo →**](https://nikhil1231.github.io/localrouter/) ·
+[Dashboard demo](https://nikhil1231.github.io/localrouter/) ·
 [Design notes](docs/design-notes.md) · [Guide](docs/guide.md) · [Compatibility](COMPATIBILITY.md)
 
 <img src="docs/images/dashboard-light.png" alt="The LocalRouter usage dashboard: token totals, cache hit rate, daily activity and per-subscription quota" width="900" />
@@ -21,16 +20,15 @@ already pay for: quota-aware, multi-account and fully self-hosted.**
 
 ---
 
-You have a Claude subscription, maybe a ChatGPT plan too, and a pile of scripts, bots and agents that
-want an LLM. LocalRouter puts all of those subscriptions behind **one OpenAI/OpenRouter-style
-endpoint** on your machine. Point any OpenAI SDK at it, change the model name, and your own tools
-run on the plans you already pay for, with no per-call API bill.
+I have a few small scripts and agents on a home server that need an LLM, and I already pay for
+Claude and ChatGPT subscriptions. LocalRouter lets those scripts use the subscriptions through an
+ordinary OpenAI-style endpoint instead of a separate pay-per-token API key.
 
-It does this **without touching credentials**. Every request runs the official, unmodified CLI
-(`claude -p`, `codex exec`) under a profile you signed in to yourself. Around that it adds what a
-pile of shell scripts can't: quota-aware routing across accounts, priority reserves, conversation
-pinning for prompt-cache reuse, schema-validated JSON output, fair queuing between apps, and a
-dashboard showing where every token went.
+Each request runs the official CLI (`claude -p`, `codex exec`) as a subprocess, under a profile
+you logged in to yourself. LocalRouter never reads or copies the login tokens. On top of that it
+picks which account to use based on remaining quota, keeps conversations on one account so the
+prompt cache keeps working, validates JSON output against a schema, and records token usage for a
+dashboard.
 
 ```python
 from openai import OpenAI
@@ -42,98 +40,81 @@ reply = client.chat.completions.create(
 )
 ```
 
-## Highlights
+## Features
 
-- **OpenRouter wire-compatible.** Chat completions, SSE streaming, `session_id`, `:online` web
-  search, `reasoning` effort and OpenRouter's error envelopes. Unsupported parameters follow
-  OpenRouter's own ignore-or-reject policy, and the ignored ones are named in a response header
-  ([contract](COMPATIBILITY.md)).
-- **Structured output you can trust.** `response_format` with `json_schema` works on every model.
-  Each provider gets its strongest native constraint, and the gateway then validates every answer
-  against the schema itself, allowing one correction turn before a clean 502. The OpenAI SDK's
-  `.parse(…, response_format=MyModel)` works unchanged.
-- **Quota-aware, multi-account routing.** Several subscriptions per provider. Requests go to the
-  account with the lowest observed five-hour/weekly pressure, and every response says why in
-  `X-Routing-Reason`. Unknown quota is labelled as unknown, never treated as zero.
-- **Priority reserves.** The last 10% of each window is kept for requests marked
-  `"priority": true`, so a background job can't starve an urgent one. The policy is editable live,
-  and a preview runs the real router before you save.
-- **Cache-friendly conversations.** Conversations stay pinned to one account and native session, and
-  only the new turn is forwarded, so the provider's prompt cache keeps hitting. Failover happens only
-  before the first token, and `Idempotency-Key` retries replay instead of regenerating.
-- **Fair admission control.** Global and per-app concurrency caps with per-app queues, so one busy
-  agent can't take every slot.
-- **Native CLI bridges for agents.** `localrouter-claude` / `localrouter-codex` are drop-in
-  replacements for `claude` / `codex` that keep their tools, MCP servers and permissions, but pick
-  the subscription centrally. Prompts never pass through the service.
-- **A dashboard worth opening.** Token trends, cache efficiency, per-app/model/account breakdowns,
-  live quota bars, CSV export, light and dark themes. It is a separate origin with no credentials,
-  behind Cloudflare Access or loopback-only. **[Try the demo](https://nikhil1231.github.io/localrouter/)**.
-- **Locked down by default.** Tools and MCP are off for the chat API. Inherited API keys are
-  stripped so usage can't silently move to pay-per-token billing. It never trusts forwarded headers,
-  refuses browser-originated requests, and refuses to bind wildcard addresses without a token.
+- **OpenRouter request and response format**: chat completions, SSE streaming, `session_id`,
+  `:online` web search, `reasoning` effort and the same error shapes. Parameters the CLIs can't
+  support are ignored the way OpenRouter ignores them, and listed in a response header. See
+  [COMPATIBILITY.md](COMPATIBILITY.md).
+- **Structured output** with `response_format` on every model. The gateway checks each answer
+  against the schema, allows one correction turn, and otherwise returns a 502.
+- **Several accounts per provider.** New conversations go to the account with the most quota left
+  over its five-hour and weekly windows. The `X-Routing-Reason` header says why that account was
+  chosen.
+- **Priority reserve.** By default the last 10% of each window is held back for requests marked
+  `"priority": true`. Editable from the dashboard.
+- **Conversations stay on one account and one CLI session**, so only the new turn is sent. If an
+  account fails before any output, the request moves to another account. After output has started,
+  the error is returned instead.
+- **Concurrency limits** overall and per calling app, with a queue for each app.
+- **CLI wrappers** (`localrouter-claude`, `localrouter-codex`) for agents that need the CLIs' own
+  tools and MCP servers. They ask LocalRouter which account to use, then run the CLI locally.
+  Prompts don't go through the service.
+- **Dashboard** with token usage by app, model and account, cache hit rate and current quota.
+  It runs as a separate process with no credentials, behind Cloudflare Access or on localhost only.
+- **Restrictive defaults.** The chat API runs the CLIs with tools and MCP turned off, strips any
+  inherited API keys, only listens on loopback unless a token is set, and rejects requests sent
+  from a browser.
 
 ## How it works
 
 ```mermaid
-flowchart LR
-    subgraph callers["Your scripts, bots and agents"]
-        SDK["OpenAI / OpenRouter SDK<br/>curl, any HTTP client"]
-        AGENT["Agents that need real tools<br/>(MCP, shell, files)"]
-    end
+%%{init: {"themeVariables": {"fontSize": "22px"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 60, "wrappingWidth": 400}}}%%
+flowchart TB
+    SDK["Scripts using an<br/>OpenAI / OpenRouter SDK"]
+    AGENT["Agents that need<br/>the CLIs' own tools"]
 
-    subgraph lr["LocalRouter"]
-        API["OpenRouter-compatible API<br/>validation · SSE · structured output"]
-        BRIDGE["CLI bridge<br/>localrouter-claude / -codex"]
-        ADMIT["Admission<br/>global + per-app caps, queues"]
-        ROUTER["Router<br/>quota pressure · reserves<br/>pinning · failover"]
-        DB[("Postgres<br/>conversations · quota<br/>usage buckets · policy")]
-        DASH["Dashboard<br/>separate origin"]
-    end
+    API["HTTP API<br/>/api/v1/chat/completions"]
+    BRIDGE["localrouter-claude<br/>localrouter-codex"]
+    ROUTER["Router<br/>picks an account"]
+    DB[("Postgres")]
+    DASH["Dashboard"]
 
-    subgraph clis["Official CLIs, unmodified"]
-        CC["claude -p"]
-        CX["codex exec"]
-        AG["agy (experimental)"]
-    end
+    CC["claude -p"]
+    CX["codex exec"]
+    AG["agy<br/>(off by default)"]
 
-    SDK -->|"/api/v1/chat/completions"| API --> ADMIT --> ROUTER
-    AGENT --> BRIDGE -->|"which account?"| ROUTER
-    BRIDGE -. "runs the CLI locally,<br/>reports usage only" .-> CC
+    SDK --> API --> ROUTER
+    AGENT --> BRIDGE -- "which account?" --> ROUTER
+    BRIDGE -. "runs locally" .-> CC
     ROUTER --> CC & CX & AG
-    ROUTER <--> DB
-    DB --> DASH
-    CC --> S1["Claude subscription(s)"]
-    CX --> S2["ChatGPT plan"]
-    AG --> S3["Google plan"]
+    ROUTER <--> DB --> DASH
 ```
 
-A single request, end to end:
+One request:
 
 ```mermaid
+%%{init: {"fontSize": 22, "themeVariables": {"fontSize": "22px"}, "sequence": {"messageFontSize": "22px", "actorFontSize": "22px", "noteFontSize": "20px", "messageMargin": 50, "boxMargin": 14, "actorMargin": 60, "width": 140, "height": 60}}}%%
 sequenceDiagram
     autonumber
     participant C as Client
-    participant G as LocalRouter
-    participant R as Router
-    participant P as CLI process
-    C->>G: POST /api/v1/chat/completions (session_id, priority?)
-    G->>G: Validate, check history extends the stored conversation
-    G->>R: Pick account (pinned? reserve? lowest pressure?)
-    R-->>G: claude-work · reason: lowest_observed_usage
-    G->>P: Spawn claude -p --resume <session>, new turn on stdin
-    P-->>G: Stream deltas + rate_limit_event (quota %)
-    G-->>C: SSE chunks, X-Account-ID, X-Routing-Reason
-    G->>G: Record quota observation + usage bucket
-    Note over G,P: Fails before the first token? Retry on another account<br/>of the same provider. After it? Report, never stitch.
+    participant L as LocalRouter
+    participant P as claude -p
+    C->>L: POST /chat/completions
+    L->>L: Check history, pick account
+    L->>P: Start CLI, send new turn
+    P-->>L: Output + quota usage
+    L-->>C: Stream + X-Routing-Reason
+    L->>L: Save quota and token counts
+    Note over L,P: Failure before any output:<br/>retry on another account
 ```
 
 ## Quick start
 
-You need the CLIs you want to route to, signed in on this machine (`claude auth login`, optionally
-`codex login`).
+You need the CLIs you want to use, logged in on this machine (`claude auth login`, and
+`codex login` if you want Codex).
 
-### With Docker (includes Postgres)
+### Docker (includes Postgres)
 
 ```bash
 git clone https://github.com/nikhil1231/localrouter && cd localrouter
@@ -142,10 +123,11 @@ docker compose up -d --build
 curl -s http://127.0.0.1:8787/api/v1/models | head
 ```
 
-Edit [`docker/localrouter.toml`](docker/localrouter.toml) to enable Codex or add a second Claude
-account. Your `~/.claude` and `~/.codex` logins are mounted so token refreshes reach both sides.
+Edit [`docker/localrouter.toml`](docker/localrouter.toml) to enable Codex or add another Claude
+account. `~/.claude` and `~/.codex` are mounted so token refreshes work both inside and outside
+the container.
 
-### With uv
+### uv
 
 ```bash
 docker run -d --name localrouter-pg -p 127.0.0.1:5432:5432 \
@@ -153,18 +135,18 @@ docker run -d --name localrouter-pg -p 127.0.0.1:5432:5432 \
 export DATABASE_URL=postgresql://localrouter:localrouter@127.0.0.1:5432/localrouter
 
 uv sync --locked
-uv run localrouter init      # writes localrouter.toml and a private token
-uv run localrouter doctor    # checks each login without generating anything
+uv run localrouter init      # writes localrouter.toml and a token
+uv run localrouter doctor    # checks each login without running a prompt
 uv run localrouter serve     # http://127.0.0.1:8787/api/v1
 ```
 
-And the dashboard, on your machine only:
+Dashboard, localhost only:
 
 ```bash
 uv run localrouter dashboard --local    # http://127.0.0.1:8788
 ```
 
-### Try it
+### Example request
 
 ```bash
 curl http://127.0.0.1:8787/api/v1/chat/completions -H 'Content-Type: application/json' -d '{
@@ -176,53 +158,47 @@ curl http://127.0.0.1:8787/api/v1/chat/completions -H 'Content-Type: application
 }'
 ```
 
-Every option is documented in [`localrouter.example.toml`](localrouter.example.toml). The
-[guide](docs/guide.md) covers streaming, reasoning effort, web search, conversations, priority
-reserves, the CLI bridges, telemetry and operations.
+All settings are in [`localrouter.example.toml`](localrouter.example.toml). The
+[guide](docs/guide.md) covers streaming, reasoning, web search, conversations, the priority
+reserve, the CLI wrappers, telemetry and running it.
 
-## Terms of service and intended use
+## Terms of service
 
 > [!IMPORTANT]
-> **Last checked: 7 December 2026.** This is a summary to help you decide, **not legal advice**.
-> Providers change these terms often, so read the linked pages yourself before you rely on any of it.
+> **Last checked 7 December 2026.** My reading of the terms, not legal advice. They change often,
+> so check the linked pages yourself.
 
-LocalRouter is built for **one person routing their own subscriptions to their own scripts on their
-own machine**. Every provider allows *some* use of its CLI in scripts, and every provider forbids
-sharing an account or reselling access. The details differ:
+This is meant for one person using their own subscriptions from their own scripts. All three
+providers allow some scripted use of their CLI, and all three forbid sharing accounts or reselling
+access.
 
-| Provider | Clearly fine | Clearly not allowed | Grey area for a gateway like this |
+| Provider | Allowed | Not allowed | Unclear |
 | --- | --- | --- | --- |
-| **Anthropic**: [Claude Code legal & compliance](https://code.claude.com/docs/en/legal-and-compliance), [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) | "An end user … signing in to the unmodified Claude Code binary with their own Claude subscription." LocalRouter only ever runs that binary. | Routing requests through subscription credentials "on behalf of their users". Collecting, storing or intermediating Claude.ai tokens. Making your account "available to anyone else". | The Consumer Terms bar automated access "except … via an Anthropic API Key or where we otherwise explicitly permit it", and `claude -p` isn't explicitly listed. Plan limits "assume ordinary, individual usage". |
-| **OpenAI**: [Terms of Use](https://openai.com/policies/row-terms-of-use/), [Codex auth](https://learn.chatgpt.com/docs/auth), [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode) | `codex exec` signed in with ChatGPT is documented for running Codex "in scripts". | Sharing credentials or making the account "available to anyone else". Circumventing "rate limits or restrictions". | The docs *recommend* API keys "for programmatic Codex CLI workflows" and say "Don't expose Codex execution in untrusted or public environments". |
-| **Google Antigravity**: [Additional Terms](https://antigravity.google/terms) | Headless CLI use, wrapping it in a third-party UI, calling it as a tool or subagent. | Using its OAuth tokens outside the official runtime. "Sharing, pooling, or reselling" entitlements. **Repurposing the harness "as a raw model proxy for an external agent loop or inference backend".** | The chat API's agy provider sits close to that last clause, so **agy is experimental and off by default**. Violations affect Antigravity access only, with an appeal. |
+| **Anthropic** ([Claude Code legal](https://code.claude.com/docs/en/legal-and-compliance), [Consumer Terms](https://www.anthropic.com/legal/consumer-terms)) | "An end user … signing in to the unmodified Claude Code binary with their own Claude subscription." | Routing requests through subscription credentials "on behalf of their users"; collecting or passing on Claude.ai tokens; making an account "available to anyone else". | The Consumer Terms bar automated access "except … via an Anthropic API Key or where we otherwise explicitly permit it", and `claude -p` isn't explicitly mentioned. |
+| **OpenAI** ([Terms of Use](https://openai.com/policies/row-terms-of-use/), [Codex auth](https://learn.chatgpt.com/docs/auth), [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)) | `codex exec` with a ChatGPT login is documented for use "in scripts". | Sharing credentials; getting round "rate limits or restrictions". | The docs recommend API keys "for programmatic Codex CLI workflows". |
+| **Google Antigravity** ([Additional Terms](https://antigravity.google/terms)) | Headless CLI use, wrapping it in another UI, calling it as a tool. | Using its OAuth tokens outside the official runtime; "sharing, pooling, or reselling"; using the harness "as a raw model proxy for an external agent loop or inference backend". | The agy provider in the chat API is close to that last point, so it is off by default and marked experimental. |
 
-What that means in practice:
+In practice:
 
-- **Keep it personal.** Run it for your own tools. Don't share the endpoint, put it on the internet
-  or offer it to other people. For products or multi-user services, use each provider's **API keys**,
-  which is the supported route.
-- **Multiple accounts means accounts you hold**, such as a personal and a work subscription. It is
-  not a way to stack plans and go past their limits. The reserve and overage guards exist to keep
-  usage *under* the limits.
-- **The defaults back this up:** it binds loopback only, a token is required for anything wider,
-  browser-originated requests are refused, and agy ships disabled.
+- Use it for your own tools. Don't share the endpoint or expose it to the internet. For anything
+  with other users, use the providers' API keys.
+- "Several accounts" means accounts you actually hold, e.g. a personal and a work subscription. It
+  isn't for stacking plans to get past their limits.
+- The defaults follow this: loopback only, a token for anything wider, and agy disabled.
 
-## Design decisions
+## Design notes
 
-The interesting part of this project is its judgment calls rather than the plumbing.
-[`docs/design-notes.md`](docs/design-notes.md) records each decision and its trade-off. A few of them:
+[`docs/design-notes.md`](docs/design-notes.md) explains the main decisions and their costs. In
+short:
 
-- **Run the CLI, never borrow its token.** That keeps LocalRouter on the right side of every
-  provider's line, at the cost of a process per request.
-- **Score accounts by the window that will run out first** (max of five-hour and weekly use), and
-  fall back to least-recently-used, *saying so*, when readings are missing.
-- **Fail over only before the first token.** A half-streamed answer is reported, never stitched to a
-  second one from another account.
-- **Refresh a stale "blocked" reading with the router's own one-line probe.** A caller's prompt is
-  never used to test an account.
-- **Validate structured output in the gateway**, because "the model was told to return JSON" is not
-  a guarantee.
-- **Keep the dashboard on its own origin** with no credentials, no database access and a strict CSP.
+- It runs the CLI rather than reusing its token. That costs a process per request.
+- Accounts are compared on whichever quota window is closer to running out. If there's no recent
+  reading, it falls back to least-recently-used and says so in the header.
+- Failover only happens before the first token, so two partial answers are never joined.
+- If an account looks blocked on an old reading, the router sends its own short test prompt to
+  check. It never uses a caller's prompt for that.
+- Structured output is validated by the gateway, not left to the model.
+- The dashboard has no credentials or database access and a strict CSP.
 
 ## Dashboard
 
@@ -231,28 +207,24 @@ The interesting part of this project is its judgment calls rather than the plumb
   <img src="docs/images/routing.png" width="49%" alt="Routing and priority settings with a live preview" />
 </p>
 
-The [public demo](https://nikhil1231.github.io/localrouter/) runs the real dashboard code
-unmodified on GitHub Pages:
+The [demo](https://nikhil1231.github.io/localrouter/) is the real dashboard code on GitHub Pages
+with made-up data. The data was recorded from the real API against a test database
+(`scripts/demo_fixtures.py`). The routing page uses a JavaScript copy of the router, and
+[a test](tests/test_demo_router.mjs) checks it gives the same results as the Python one.
 
-- Its data is synthetic but recorded **from the real backend**. `scripts/demo_fixtures.py` seeds a
-  throwaway database and saves what the API returns, so the demo always matches the real format.
-- The Routing page previews policies with a JavaScript port of the router.
-  [A test](tests/test_demo_router.mjs) checks the port against the Python router on every recorded
-  case.
-
-## Project layout
+## Layout
 
 ```
 src/localrouter/
-  app.py            OpenRouter-compatible HTTP API, admin and telemetry endpoints
-  service.py        Admission control, conversations, failover, quota probes
-  routing.py        Account selection: pressure scores, reserves, affinity
-  claude.py codex.py agy.py   One adapter per CLI: argv, isolation, event parsing
-  structured.py     response_format → native constraint or prompt, then jsonschema validation
-  cli_bridge.py     Stdlib-only host bridges (localrouter-claude / -codex / -exec)
-  dashboard.py      Separate-origin dashboard server (Cloudflare Access or --local)
-  web/              Dashboard frontend: vanilla JS modules + Chart.js, no build step
-demo/               Static demo: fetch shim, router port, recorded fixtures
+  app.py            HTTP API, admin and telemetry endpoints
+  service.py        Admission, conversations, failover, quota checks
+  routing.py        Account selection
+  claude.py codex.py agy.py   One adapter per CLI
+  structured.py     response_format handling and schema validation
+  cli_bridge.py     localrouter-claude / -codex / -exec (stdlib only)
+  dashboard.py      Dashboard server
+  web/              Dashboard frontend (plain JS + Chart.js, no build step)
+demo/               Static demo: fetch shim, router copy, recorded data
 docs/               Guide, design notes, screenshots
 ```
 
@@ -260,21 +232,21 @@ docs/               Guide, design notes, screenshots
 
 ```bash
 export TEST_DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/postgres   # may CREATE DATABASE
-uv run pytest -q                 # ~200 tests, each on a throwaway database
-node --test tests/*.mjs          # dashboard data logic + router-port parity
+uv run pytest -q
+node --test tests/*.mjs
 uv run ruff check . && uv run ruff format --check .
-python3 scripts/build_demo.py site && python3 -m http.server -d site   # the demo, locally
+python3 scripts/build_demo.py site && python3 -m http.server -d site   # demo, locally
 ```
 
-Tests use fake adapters and small local subprocesses, so they need no subscription. CI runs all of
-the above, plus a Docker build, on every push.
+The tests use fake adapters, so they don't need a subscription. CI runs them and a Docker build on
+every push.
 
 ## Security
 
-See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerability.
+See [SECURITY.md](SECURITY.md).
 
-## License
+## Licence
 
-[MIT](LICENSE) © 2026 Nikhil Kunde. Chart.js is bundled under its
-[MIT license](src/localrouter/web/vendor/Chart.js-LICENSE.md). LocalRouter is an independent project,
-not affiliated with or endorsed by Anthropic, OpenAI, Google or OpenRouter.
+[MIT](LICENSE) © 2026 Nikhil Kunde. Chart.js is included under its
+[MIT licence](src/localrouter/web/vendor/Chart.js-LICENSE.md). Not affiliated with Anthropic,
+OpenAI, Google or OpenRouter.
