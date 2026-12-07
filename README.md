@@ -69,44 +69,56 @@ reply = client.chat.completions.create(
 ## How it works
 
 ```mermaid
-%%{init: {"themeVariables": {"fontSize": "22px"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 60, "wrappingWidth": 400}}}%%
+%%{init: {"themeVariables": {"fontSize": "20px"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 55, "wrappingWidth": 400}}}%%
 flowchart TB
-    SDK["Scripts using an<br/>OpenAI / OpenRouter SDK"]
-    AGENT["Agents that need<br/>the CLIs' own tools"]
-
-    API["HTTP API<br/>/api/v1/chat/completions"]
-    BRIDGE["localrouter-claude<br/>localrouter-codex"]
-    ROUTER["Router<br/>picks an account"]
-    DB[("Postgres")]
+    SDK["Your scripts<br/>(OpenAI / OpenRouter SDK)"]
+    AGENT["Your agents<br/>(need tools, MCP, shell)"]
+    API["LocalRouter chat API"]
+    BRIDGE["localrouter-claude / -codex"]
+    ROUTER["Router<br/>picks the account"]
+    DB[("Postgres<br/>quota, usage")]
     DASH["Dashboard"]
-
-    CC["claude -p"]
-    CX["codex exec"]
-    AG["agy<br/>(off by default)"]
+    CLIS["claude -p · codex exec · agy<br/>tools off"]
+    NATIVE["claude / codex<br/>with tools"]
+    SUBS[("Your subscriptions")]
 
     SDK --> API --> ROUTER
-    AGENT --> BRIDGE -- "which account?" --> ROUTER
-    BRIDGE -. "runs locally" .-> CC
-    ROUTER --> CC & CX & AG
+    AGENT --> BRIDGE
+    BRIDGE -. "which account?" .-> ROUTER
+    ROUTER --> CLIS --> SUBS
+    BRIDGE --> NATIVE --> SUBS
     ROUTER <--> DB --> DASH
 ```
 
-One request:
+One chat API request, including the failover rule:
 
 ```mermaid
-%%{init: {"fontSize": 22, "themeVariables": {"fontSize": "22px"}, "sequence": {"messageFontSize": "22px", "actorFontSize": "22px", "noteFontSize": "20px", "messageMargin": 50, "boxMargin": 14, "actorMargin": 60, "width": 140, "height": 60}}}%%
+%%{init: {"themeVariables": {"fontSize": "21px"}, "sequence": {"messageFontSize": "21px", "actorFontSize": "20px", "noteFontSize": "18px", "messageMargin": 42, "boxMargin": 12, "actorMargin": 30, "width": 130, "height": 56, "wrap": false}}}%%
 sequenceDiagram
     autonumber
     participant C as Client
-    participant L as LocalRouter
+    participant A as Chat API
+    participant R as Router
     participant P as claude -p
-    C->>L: POST /chat/completions
-    L->>L: Check history, pick account
-    L->>P: Start CLI, send new turn
-    P-->>L: Output + quota usage
-    L-->>C: Stream + X-Routing-Reason
-    L->>L: Save quota and token counts
-    Note over L,P: Failure before any output:<br/>retry on another account
+    C->>A: POST /chat/completions<br/>session_id, priority?
+    A->>A: Admission queue for this app
+    A->>A: Check history extends<br/>the stored conversation
+    A->>R: Which account?
+    R->>R: Pinned to an account?<br/>Else skip accounts in reserve,<br/>pick lowest quota use
+    R-->>A: claude-work,<br/>lowest_observed_usage
+    A->>P: claude -p --resume <session><br/>(new turn on stdin)
+    loop while generating
+        P-->>A: text delta
+        A-->>C: SSE chunk
+    end
+    P-->>A: rate_limit_event (quota %)
+    A-->>C: done + X-Account-ID,<br/>X-Routing-Reason
+    A->>A: Save quota reading,<br/>usage bucket
+    alt fails before the first token
+        A->>P: Retry on another account,<br/>replaying the history
+    else fails after text was sent
+        A-->>C: Error, never stitched
+    end
 ```
 
 ## Quick start
