@@ -2,7 +2,7 @@ import logging
 import time
 from datetime import UTC, datetime
 
-from .errors import GatewayError
+from .errors import GatewayError, needs_login
 
 logger = logging.getLogger(__name__)
 WINDOWS = {"five_hour", "seven_day"}
@@ -10,6 +10,15 @@ WINDOWS = {"five_hour", "seven_day"}
 
 def clock(timestamp):
     return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def relogin_hint(account):
+    if account.provider == "claude":
+        directory = account.cli_config_dir or account.config_dir
+        return f"CLAUDE_CONFIG_DIR={directory} claude auth login --claudeai"
+    if account.provider == "codex":
+        return "codex login"
+    return None
 
 
 class Router:
@@ -59,6 +68,7 @@ class Router:
             status, detail, wait = "available", "Available", None
             failure = self.failures.get(account.id)
             last = f"{failure['code']}: {failure['message']}" if failure else None
+            login = bool(failure and needs_login(failure["code"], failure["message"]))
             if not account.enabled:
                 status, detail = "disabled", "disabled in config"
             elif account.id in excluded:
@@ -82,6 +92,12 @@ class Router:
                 )
             elif not complete:
                 status, detail = "unknown", "Missing or stale quota observations"
+            login = login and status in {"excluded", "cooldown"}
+            if login:
+                hint = relogin_hint(account)
+                detail = f"LOGIN REQUIRED, {failure['message']}" + (
+                    f". Log in again with: {hint}" if hint else ""
+                )
             blockers = {"exhausted": exhausted, "reserved": reserved}.get(status, [])
             stale = bool(blockers) and (
                 now - max(q["observed"] for q in blockers) > self.settings.quota_recheck_after
@@ -108,6 +124,7 @@ class Router:
             rows.append(
                 {
                     "id": account.id,
+                    "login_required": login,
                     "status": status,
                     "detail": detail,
                     "retry_after": wait,
@@ -180,9 +197,12 @@ class Router:
             code = "quota_reserved"
         elif not priority and any(r["status"] == "unknown" for r in rows):
             code = "quota_unknown"
+        # A logged-out account is the one thing the operator has to act on, so it comes first.
+        ordered = sorted(rows, key=lambda r: not r["login_required"])
         message = f"No {model.provider} account is available for {model.id}. " + "; ".join(
-            f"{r['id']}: {r['detail']}" for r in rows
+            f"{r['id']}: {r['detail']}" for r in ordered
         )
+        login_ids = [r["id"] for r in ordered if r["login_required"]]
         logger.warning("%s", message)
         stale = [r["id"] for r in rows if r["stale_block"]]
         if stale and self.on_stale_block:
@@ -190,7 +210,13 @@ class Router:
                 self.on_stale_block(stale)
             except Exception:
                 logger.exception("Failed to schedule a quota check")
-        return GatewayError(code, message, 503, retry_after=min(waits) if waits else None)
+        return GatewayError(
+            code,
+            message,
+            503,
+            retry_after=min(waits) if waits else None,
+            metadata={"login_required": login_ids} if login_ids else None,
+        )
 
     def select(self, model, pinned=None, excluded=(), *, priority=False):
         policy = self.policy

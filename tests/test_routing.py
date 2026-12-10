@@ -396,3 +396,31 @@ def test_retry_after_accounts_for_reserve_after_exhausted_window_resets(client):
         store.observe(account, "seven_day", 95, time.time() + 600, "test")
     assert 590 <= int(post(client).headers["retry-after"]) <= 600
     assert 50 <= int(post(client, priority=True).headers["retry-after"]) <= 60
+
+
+def test_logged_out_account_leads_the_error_and_is_listed(client):
+    service = client.app.state.service
+    observe(service.store, "b", 95, 95)
+    service.router.cool(
+        "a",
+        "authentication_failed",
+        "Account needs a Claude subscription login (loggedIn=False)",
+        60,
+    )
+    error = post(client).json()["error"]
+    assert error["metadata"]["login_required"] == ["a"]
+    detail = error["message"].split(". ", 1)[1]
+    assert detail.startswith("a: LOGIN REQUIRED, Account needs a Claude subscription login")
+    assert "claude auth login --claudeai" in detail
+    assert "cooling down" not in detail
+
+
+def test_auth_check_timeout_is_not_reported_as_a_login_problem(client):
+    service = client.app.state.service
+    observe(service.store, "b", 95, 95)
+    service.router.cool(
+        "a", "authentication_failed", "Claude auth status check timed out after 20s", 10
+    )
+    error = post(client).json()["error"]
+    assert "login_required" not in error["metadata"]
+    assert "LOGIN REQUIRED" not in error["message"]

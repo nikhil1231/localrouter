@@ -104,6 +104,9 @@ visible history and may lose native cache benefits.
 If no account is eligible, requests receive 503 rather than waiting for a quota reset.
 `error.metadata.error_type` distinguishes `quota_reserved`, `quota_unknown` (strict unknown-quota
 policy), and `accounts_unavailable`; reset/cooldown observations supply `Retry-After` where known.
+If an account's CLI login has expired, its entry comes first in the error message, starting
+`LOGIN REQUIRED` and giving the command to log in again, and `error.metadata.login_required` lists the
+account ids. The `error_type` is unchanged, so clients and fallbacks behave as before.
 The existing explicitly requested `auto_fallback`/`fallback_to_codex` option also applies when the
 Claude reserve blocks a request, subject to the same policy on the fallback provider.
 
